@@ -36,6 +36,9 @@ public static class AvatarOptionRules {
      112600021 => ["at swordman"], _ => ["all"]
     },[]));
   }
+  // Elf Aria: the four shared aurora resources are filed under swordman,
+  // but each equipment script explicitly declares [usable job] [all].
+  for(long id=401590160;id<=401590163;id++) rules[id]=new Rule(["all"],[]);
   return rules;
  });
  // 角色创建序号 0..15。共享关系只由各件装扮的 Jobs 决定。

@@ -169,7 +169,7 @@ public sealed partial class GameServer
         {
             ApplyTicketRow(s,grant.Row);
             int multiple=quantity>1 ? quantity : 0;
-            await SendAsync(stream,s,1,64,Packets.CashShopPurchased(ElfResolveOrb.Product,multiple,multiple),"elf-orb-bought64");
+            await SendCartLinesAsync(stream,s,System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(ElfResolveOrb.Product,quantity)),"elf-orb-bought64");
             if (grant.IsNew)
                 await SendAsync(stream,s,0,916,Packets.NewItem916(grant.Slot,ElfResolveOrb.Ticket,grant.Count),"elf-orb-new916");
             else

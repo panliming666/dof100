@@ -14,6 +14,8 @@ namespace FreshRoot;
 internal sealed record NativeCharacterOptions(byte[]? Values = null, byte[]? Bindings = null)
 {
     public uint StoryLevel {get;init;}
+    public ushort[] SkippedStories {get;init;}=[];
+    public uint[] TrackedQuests {get;init;}=[];
     // C439/032F17A0 -> N376/03035F90. The 256 shorts include unset values.
     internal const int Size = 512;
     // C198/032F1D99 sends a counted string. N440/032F0473 reads < 1400 bytes.
@@ -147,6 +149,34 @@ internal sealed record NativeGameOptions
     // follow-up saves cannot publish changes rejected by a failed disk write.
     internal NativeGameOptions WithInput(ushort op,int? id,ReadOnlySpan<byte> body)
     {
+        if(op is 1417 or 498 && id.HasValue)
+        {
+            var saved=Character(id.Value);
+            NativeCharacterOptions profile;
+            if(op==1417)
+            {
+                if(body.Length!=2)return this;
+                ushort storyId=BinaryPrimitives.ReadUInt16LittleEndian(body);
+                if(storyId==ushort.MaxValue || saved.SkippedStories.Length>=4096 ||
+                   saved.SkippedStories.Contains(storyId))return this;
+                profile=saved with {SkippedStories=[..saved.SkippedStories,storyId]};
+            }
+            else
+            {
+                if(body.IsEmpty || body[0]>32 || body.Length!=1+4*body[0])return this;
+                var quests=new uint[body[0]];
+                for(int i=0;i<quests.Length;i++)
+                {
+                    quests[i]=BinaryPrimitives.ReadUInt32LittleEndian(body[(1+i*4)..]);
+                    if(quests[i] is 0 or uint.MaxValue || Array.IndexOf(quests,quests[i])!=i)return this;
+                }
+                if(saved.TrackedQuests.SequenceEqual(quests))return this;
+                profile=saved with {TrackedQuests=quests};
+            }
+            var profiles=Characters==null ? new Dictionary<int,NativeCharacterOptions>() : new(Characters);
+            profiles[id.Value]=profile;
+            return this with {Characters=profiles};
+        }
         if(op==1438&&id.HasValue&&body.Length==4)
         {
             var story=Character(id.Value);uint level=BinaryPrimitives.ReadUInt32LittleEndian(body);

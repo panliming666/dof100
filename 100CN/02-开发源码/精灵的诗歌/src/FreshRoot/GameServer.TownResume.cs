@@ -156,6 +156,20 @@ public sealed partial class GameServer
 
     // Send the area on the movement that reaches the exit. The normal
     // per-command presence sync will see the new scene on this same frame.
+    private async Task HandleRoomExitAsync(Stream stream,GameSession s,byte[] body)
+    {
+        bool inside=AtSeriaDoor(s,false);
+        bool recent=s.Phase=="Town" && !(s.Town==38 && s.Area==1) &&
+            s.SeriaDoorSentUntil>Environment.TickCount64;
+        if(body.Length!=0 || !CurrentPlayer(s) || !(inside || recent))
+        {
+            await SendAsync(stream,s,1,1418,Packets.Fail(20),"room-invalid1418");
+            return;
+        }
+        if(inside)await ExitSeriaDoorAsync(stream,s);
+        await SendAsync(stream,s,1,1418,[1,..BitConverter.GetBytes((uint)s.Town)],"room-return1418");
+    }
+
     private async Task ExitSeriaDoorAsync(Stream stream,GameSession s)
     {
         var row=s.Selected!;

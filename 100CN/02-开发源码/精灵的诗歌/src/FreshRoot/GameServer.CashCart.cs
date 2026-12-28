@@ -9,6 +9,20 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
+    // C64 acknowledges cart positions, including repeated products. The final
+    // zero-based index releases the native pending state after a single commit.
+    internal static byte[] CartLine(uint product,int index,int count)
+    {
+        if(count is <1 or >64 || index<0 || index>=count)throw new ArgumentOutOfRangeException();
+        return Packets.CashShopPurchased(product,index,count-1);
+    }
+
+    private async Task SendCartLinesAsync(Stream stream,GameSession session,uint[] products,string tag)
+    {
+        for(int i=0;i<products.Length;i++)
+            await SendAsync(stream,session,1,64,CartLine(products[i],i,products.Length),tag);
+    }
+
     private async Task<bool> TryNativeCashCartAsync(Stream stream,GameSession sender,byte[] body)
     {
         var request=NativeCashCart.Read(body);
@@ -35,11 +49,7 @@ public sealed partial class GameServer
         var saved=_store.PurchaseCashCart(before,request,DateTimeOffset.UtcNow,out ushort error);
         if(saved==null){await Reject(error);return true;}
         ApplyTicketRow(sender,saved);
-        int processed=0,totalRows=request.Lines.Length>1?request.Lines.Length:0;
-        foreach(var products in request.Lines.GroupBy(line=>line.Product)) {
-            processed+=products.Count();
-            await SendAsync(stream,sender,1,64,Packets.CashShopPurchased(products.Key,totalRows,totalRows==0?0:processed),"native-cart-purchased64");
-        }
+        await SendCartLinesAsync(stream,sender,request.Lines.Select(line=>line.Product).ToArray(),"native-cart-purchased64");
         await SendQuestInventoryChangesAsync(stream,sender,before,saved);
         if(!CharStore.GetAvatarInventory(before).SequenceEqual(CharStore.GetAvatarInventory(saved))||CharStore.AvatarExtraSlots(before)!=CharStore.AvatarExtraSlots(saved))await SendAvatarInventoryAsync(stream,sender);
         if(!PetInventory.Read(before).SequenceEqual(PetInventory.Read(saved)))await SendPetsAsync(stream,sender);

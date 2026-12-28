@@ -123,6 +123,25 @@ internal static class ServiceRepairCases
         await Invoke("CheckHeldSeriaDoorAsync",memory,s);
         check(s.Town==38 && s.Area==0 && s.SeriaMotion==null && Frames().Any(f=>f.Op==23),"held-down key reaches the real server transition without a release packet");
 
+        await Send(1418,[]);
+        check(Ack(1418) && Frames().All(f=>f.Op!=23),"late room exit completes without a second transition");
+        await Send(707,BitConverter.GetBytes(26));
+        check(Ack(707) && Frames().Single(f=>f.Op==707).Body.Length==17,"ordinary NPC query dispatches the four limit groups");
+        await Send(1787,new byte[45]);
+        check(!Ack(1787),"invalid unique attempt exits the pending interface with a rejection");
+        await Send(498,[1,17,48,0,0]);await Send(1417,[31,0]);
+        check(Frames().All(f=>f.Op!=1417 && f.Op!=498) &&
+            store.ReadNativeOptions(account).Character(role.Id).TrackedQuests.Single()==12305,
+            "one-way preference updates use character storage without a synthetic acknowledgement");
+        Seed(root=>root["cera"]=110000);
+        byte[] line=[0,0,0,..BitConverter.GetBytes(105737),..new byte[8]];
+        await Send(64,[0,0,5,0,..line,..line,..line,..line,..line]);
+        var replies=Frames().Where(f=>f.Class==1 && f.Op==64).ToArray();
+        check(replies.Length==5 && replies.Select((f,i)=>f.Body[0]==1 && BitConverter.ToUInt32(f.Body,10)==i &&
+            BitConverter.ToUInt32(f.Body,14)==4).All(ok=>ok) && CharStore.GetCera(s.Selected!)==10000 &&
+            CharStore.GetInventory(s.Selected!).Where(i=>i.ItemId==490706388).Sum(i=>i.Count)==25,
+            "five crystal lines settle once, grant 25 crystals and acknowledge 0/4 through 4/4");
+
         // Exercise real card consumption, rename failure rollback and selector projection.
         var added=store.AddInventoryItem(account,role.Id,2660698,1);Refresh();
         await Send(501,BitConverter.GetBytes((ushort)added.Slot));

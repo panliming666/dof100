@@ -123,6 +123,7 @@ internal static class MySqlCases
         check(probe.ExitCode == 0, "preferred order survives an independent process restart and MySQL reload");
         await ServiceRepairCases.MySql(cfg,store,log,output,check);
         GuildFollowupCases.Run(cfg,store,log,output,check);
+        DecemberAuditCases.Persistence(cfg,new CharStore(cfg,log,output),log,output,check);
         await UpstreamDispatchCases.Run(cfg,new CharStore(cfg,log,output),log,output,check);
     }
 }

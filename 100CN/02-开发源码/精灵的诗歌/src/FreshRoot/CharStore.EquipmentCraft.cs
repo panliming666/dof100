@@ -20,7 +20,9 @@ public sealed partial class CharStore {
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
      bool BoundByWear=false,
      [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-     FusionPart? Fusion=null);
+     FusionPart? Fusion=null,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] ushort TitleTable=0,
+     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] ushort TitleOption=0);
 
  public sealed record FusionPart(uint Item, CraftState? Source, int? Durability, string? Unsealed, string Options);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();return JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();}
@@ -104,7 +106,7 @@ public sealed partial class CharStore {
  public CraftOutcome UseAmplifyBook(CharRow expected,byte action,int targetSlot,uint targetItem,int bookSlot,uint bookItem,byte choice)
  {
   var cfg=EquipmentCraftCatalog.Data.Value;
-  if(expected==null || action>1 || !WeaponCraftCN.AllowAmp(expected,targetItem))return null;
+  if(expected==null || action>2 || action==2&&!GoldAmplificationBook(bookItem) || !WeaponCraftCN.AllowAmp(expected,targetItem))return null;
   // The event gold books use the same targeted choice and have their
   // own [amplification random value] table, not a fixed-level coupon.
   bool goldBook=GoldAmplificationBook(bookItem);
@@ -119,10 +121,11 @@ public sealed partial class CharStore {
      EquipmentMetadata.Rarity(targetItem)<2 || WornSlotForEquipment(targetItem) is <11 or 17 or >23)return null;
   var old=GetCraftState(expected).GetValueOrDefault(targetSlot)??new CraftState(targetItem);
   if(old.Item!=targetItem || old.GrowthUntil!=0 || old.Upgrade<0 ||
+     action==2&&old.Type is <0 or >4 ||
      action==0&&(old.Type!=0||(!goldBook&&old.Upgrade!=0)) ||
      action==1&&(old.Type is <1 or >4 || old.Upgrade<0 || old.Upgrade>rule[3]))return null;
   int type=rule[1]==5?choice:rule[1]==6?System.Security.Cryptography.RandomNumberGenerator.GetInt32(1,5):rule[1];
-  if(type is <1 or >4 || type==old.Type || rule[1] is >=1 and <=4 && choice!=0 && choice!=type)return null;
+  if(type is <1 or >4 || action!=2&&type==old.Type || rule[1] is >=1 and <=4 && choice!=0 && choice!=type)return null;
   if(rule[2]<=0 || !ConsumeCraft(inv,bookSlot,bookItem,rule[2]))return null;
   var next=old with{Type=type};
   if(goldBook)

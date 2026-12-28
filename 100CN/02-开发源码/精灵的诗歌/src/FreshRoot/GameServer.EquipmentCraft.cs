@@ -32,10 +32,31 @@ public sealed partial class GameServer {
    await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,b.ItemId>0?b.ItemId:uint.MaxValue,b.Count,CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected)),"craft-item14-delta");
   }
  }
+ internal static bool ValidBookRequest(ReadOnlySpan<byte> body)
+ {
+  if(body.Length<14 || body[0]>2)return false;
+  if(body.Length==14)return body[0]!=2;
+  if(body.Length==16)return body[0]!=2 && BitConverter.ToUInt16(body[14..])==0;
+  if(body.Length<18)return false;
+  int n=BitConverter.ToInt32(body[14..]);
+  if(n is <0 or >512 || n>body.Length-18 || body.Slice(18,n).Contains((byte)0))return false;
+  var tail=body[(18+n)..];
+  if(!tail.IsEmpty && (body.Length%16!=0 || tail.Length>=16 || tail.ContainsAnyExcept((byte)0)))return false;
+  try
+  {
+   System.Text.Encoding.GetEncoding(936,System.Text.EncoderFallback.ExceptionFallback,
+       System.Text.DecoderFallback.ExceptionFallback).GetCharCount(body.Slice(18,n));
+   return true;
+  }
+  catch(System.Text.DecoderFallbackException){return false;}
+ }
  private async Task HandleAmplifyBookAsync(Stream stream,GameSession s,byte[] body){
-  if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=14||body[0]>1||!SupplySlotAvailable(s,BitConverter.ToUInt16(body,7))){await SendAsync(stream,s,1,205,Packets.Fail(20),"amplify-book-invalid205");return;}
+  if(!CurrentPlayer(s)||s.Phase!="Town"||!ValidBookRequest(body)||
+     (BitConverter.ToUInt32(body,9)==490025095
+       ? s.SpecialRunKind!=0 || s.SpecialRunPartyId!=0 || IsAnyRaidChannel(s)
+       : !SupplySlotAvailable(s,BitConverter.ToUInt16(body,7)))){await SendAsync(stream,s,1,205,Packets.Fail(20),"amplify-book-invalid205");return;}
   var before=s.Selected;byte action=body[0];ushort target=BitConverter.ToUInt16(body,1),book=BitConverter.ToUInt16(body,7);var result=_store.UseAmplifyBook(s.Selected,action,target,BitConverter.ToUInt32(body,3),book,BitConverter.ToUInt32(body,9),body[13]);
-  if(result==null){await SendAsync(stream,s,1,205,Packets.Fail(20),"amplify-book-denied205");return;}ApplyTicketRow(s,result.Row);var ack=new List<byte>{1,action};Wire.PutU16(ack,book);Wire.PutU32(ack,(uint)result.Remaining);Wire.PutU16(ack,target);ack.Add((byte)result.State.Type);Wire.PutU16(ack,(ushort)result.State.Value);await SendAsync(stream,s,1,205,ack.ToArray(),"amplify-book-done205");await SendCraftChangesAsync(stream,s,before);
+  if(result==null){await SendAsync(stream,s,1,205,Packets.Fail(20),"amplify-book-denied205");return;}ApplyTicketRow(s,result.Row);var ack=new List<byte>{1,action};Wire.PutU16(ack,book);Wire.PutU32(ack,(uint)result.Remaining);Wire.PutU16(ack,target);ack.Add((byte)result.State.Type);Wire.PutU16(ack,(ushort)result.State.Value);if(action==2)ack.Add(checked((byte)result.State.Upgrade));await SendAsync(stream,s,1,205,ack.ToArray(),"amplify-book-done205");await SendCraftChangesAsync(stream,s,before);
  }
  private async Task HandlePurifyAsync(Stream stream,GameSession s,byte[] body){
   if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=12){await SendAsync(stream,s,1,204,Packets.Fail(20),"purify-invalid204");return;}

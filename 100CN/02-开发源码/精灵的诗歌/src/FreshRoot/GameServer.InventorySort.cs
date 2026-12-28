@@ -84,6 +84,27 @@ public sealed partial class CharStore {
   }
   return CommitTalismanMove(expected,result,GetWornTalismans(expected));
  }
+ // An empty source is valid for reverse drags. Validate both ends before moving metadata.
+ internal CharRow SwapCargoSlots(CharRow row,int a,int b,uint left,uint right,uint count)
+ {
+  int capacity=GetCargoCapacity(row);
+  if(a==b || a<0 || a>=capacity || b<0 || b>=capacity)return null;
+  var items=GetPersonalCargo(row);
+  if(items.Any(i=>i.Slot<0||i.Slot>=capacity||i.Count<=0) ||
+     items.GroupBy(i=>i.Slot).Any(g=>g.Count()!=1))return null;
+  var src=items.FirstOrDefault(i=>i.Slot==a);
+  var dst=items.FirstOrDefault(i=>i.Slot==b);
+  if(src.ItemId!=(left==uint.MaxValue?0:left) || dst.ItemId!=(right==uint.MaxValue?0:right) ||
+     src.ItemId==0&&dst.ItemId==0 || count!=0&&count!=src.Count)return null;
+  var root=JsonNode.Parse(row.StateJson).AsObject();
+  if(LockedForCraft(root,131072+a)||LockedForCraft(root,131072+b))return null;
+  int Swap(int slot)=>slot==a?b:slot==b?a:slot;
+  var map=items.ToDictionary(i=>131072+i.Slot,i=>131072+Swap(i.Slot));
+  root["personal_cargo_items"]=new JsonArray(items.Select(i=>(JsonNode)new JsonArray(Swap(i.Slot),i.ItemId,i.Count)).ToArray());
+  if(!MoveSortedAttributes(row,root,map))return null;
+  return CommitCharacterState(row,MoveAdventureTimes(row,root.ToJsonString(),map));
+ }
+
  public CharRow SortPersonalCargo(CharRow expected,uint order){
   if(expected==null||order!=0)return null;
   var items=GetPersonalCargo(expected).OrderBy(i=>i.ItemId).ThenBy(i=>i.Slot).ToArray();

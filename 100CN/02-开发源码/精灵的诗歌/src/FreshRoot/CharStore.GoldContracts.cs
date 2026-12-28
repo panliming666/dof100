@@ -46,7 +46,7 @@ public sealed partial class GameServer
         {
             ApplyTicketRow(s,saved);
             int multiple=quantity>1 ? quantity : 0;
-            await SendAsync(stream,s,1,64,Packets.CashShopPurchased(product,multiple,multiple),"contract-gold64");
+            await SendCartLinesAsync(stream,s,System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(product,quantity)),"contract-gold64");
             await SendPremiumContractsAsync(stream,s);
         }
         if (s.Selected!=null)

@@ -53,6 +53,33 @@ public sealed partial class CharStore
         !LockedInBag(row,slot) && (AllowedBagPosition(row,item,slot) || PalaceMaterial(item) &&
             (slot is >=3 and <=8 || slot>=65 && slot<=96+GetExpansionExtraSlots(row)));
 
+    // C707 uses four counted groups. The regular limited offers currently
+    // share the same account counters as BuyMiangShop. Querying never debits.
+    internal byte[] NpcCounts(CharRow row,uint npc,DateTimeOffset now)
+    {
+        if(npc is 400001122 or 400001137 or 400001140 or 400001141)npc=400001145;
+        var counts=new SortedDictionary<uint,uint>();
+        lock(_gate)
+        {
+            var totals=AdventureData(row.AccountId).PalacePurchases;
+            foreach(var offer in MiangCatalog.Current.ShopOffersByKey.Values)
+            {
+                if(offer.NpcId!=npc || offer.Limits.Length!=1 || offer.Limits[0].Owner!="account")continue;
+                var stamp=LimitPeriodKey(offer.Limits[0].Period,now);
+                int used=totals!=null && totals.TryGetValue(offer.ItemId,out var value) && value.Period==stamp
+                    ? value.Used : PriorShopCount(row,offer,stamp);
+                if(used>0)counts[checked((uint)offer.ItemId)]=(uint)used;
+            }
+        }
+        var result=new List<byte>{1};
+        Wire.PutU32(result,0);
+        Wire.PutU32(result,0);
+        Wire.PutU32(result,(uint)counts.Count);
+        foreach(var (item,count) in counts){Wire.PutU32(result,item);Wire.PutU32(result,count);}
+        Wire.PutU32(result,0);
+        return result.ToArray();
+    }
+
     private int PriorShopCount(CharRow row,MiangCatalog.ShopOffer offer,string stamp)
     {
         var period=offer.Limits[0].Period;

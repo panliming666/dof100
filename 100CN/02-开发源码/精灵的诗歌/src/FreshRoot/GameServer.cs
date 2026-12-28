@@ -252,7 +252,8 @@ public sealed partial class GameServer
                             if(session.OperatingSequence>60000 && tuple.Item3<1000)session.OperatingEpoch++;
                             session.OperatingSequence=tuple.Item3;
                         }
-						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
+                        _requestLog.Value=Guid.NewGuid().ToString("N");
+                        _log.LogOp("C2S", "game", op, body.Length, TraceFields(session,op is 498 or 1417?"preference":"request"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
                         await ReconcileTicketProjectionAsync(stream, session, op);
@@ -262,6 +263,7 @@ public sealed partial class GameServer
                         await CheckLoginWaitAsync(stream, session);
                     await SyncTownPresenceAsync(session, op, body);
                     await CompleteInitialTownAppearanceAsync(stream, session, op, body);
+                    _requestLog.Value=null;
 					}
 				}
 				catch (Exception ex) when ((ex is IOException || ex is OperationCanceledException || ex is InvalidDataException) ? true : false)
@@ -840,6 +842,7 @@ public sealed partial class GameServer
         await SendAsync(stream, session, 0, 2, UserInfo637For(session, 2), "initial-avatar-summary");
         await SendAsync(stream, session, 0, 2, TownUserInfo549For(session), "initial-avatar-details");
         await SendAvatarInventoryAsync(stream, session);
+        await SendAsync(stream,session,0,1929,BitConverter.GetBytes(_store.UniqueGauge(session.Selected)),"avatar-gauge1929");
         await SendPetsAsync(stream,session);
         // Both clients discarded their dungeon actors. Replay peers after the
         // returning client is ready, even when party/town membership is unchanged.
@@ -1312,7 +1315,7 @@ public sealed partial class GameServer
 			return;
 		}
 		if(srcList==12||dstList==12){await HandleAccountCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
-        if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
+        if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num,value);return;}
         MoveOutcome outcome;
         if(srcList==38||dstList==38){outcome=MoveMedalItemspace(s,srcList,srcSlot,dstList,num3,num2,num);}
         else if(srcList==47||dstList==47||srcList==48||dstList==48){outcome=MoveMiangItemspace(s,srcList,srcSlot,dstList,num3,num2,num,value,value2);}
@@ -2518,6 +2521,13 @@ public sealed partial class GameServer
         }
         if(await TryPlayerTradeAsync(stream,s,op,body))return;
         if(await TryFreeDuelAsync(stream,s,op,body))return;
+        if(op is 498 or 1417)
+        {
+            if(CurrentPlayer(s))await SaveNativeOptionsAsync(stream,s,op,body);
+            return;
+        }
+        if(op==1418){await HandleRoomExitAsync(stream,s,body);return;}
+        if(op==778){await HandleSkillSortAsync(stream,s,body);return;}
         if(op==1438&&CurrentPlayer(s)&&body.Length<=32)
         {if(!_store.ClientViews().HideStory)_store.SaveNativeOptions(s.Account,s.Selected.Id,1438,BitConverter.GetBytes((uint)s.Selected.Level));return;}
         if(await TryNativeAuctionAsync(stream,s,op,body))return;
@@ -2528,6 +2538,13 @@ public sealed partial class GameServer
         if (await TryGuildAsync(stream,s,op,body)) return;
         if (op is 4 or 36 or 37) _terraniumWindows.Remove(s);
         if (op is 21 or 707 or 885 && await TryTerraniumAsync(stream,s,op,body)) return;
+        if (op==707)
+        {
+            var counts=body.Length==4 && CurrentPlayer(s) && s.Phase=="Town" && BitConverter.ToUInt32(body)>0
+                ? _store.NpcCounts(s.Selected,BitConverter.ToUInt32(body),DateTimeOffset.UtcNow) : Packets.Fail(4);
+            await SendAsync(stream,s,1,707,counts,"shop-limits707");return;
+        }
+        if (op==1787) { await HandleUniqueAvatarAsync(stream,s,body);return; }
         if (op==17 && await TryEarringTradeAsync(stream,s,body)) return;
         if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
         if (op==17 && await TryStormChatAsync(stream,s,body)) return;
@@ -3546,9 +3563,7 @@ public sealed partial class GameServer
 			{
 				_log.Write($"DIAG buy-cerashop64-item-granted commodity={num45} item={offer64.Item} count={offer64.Count * num44} slot={grantSlot64} slotCount={grantCount64} isNew={grantIsNew64}");
 			}
-			int total = ((num44 != 1) ? num44 : 0);
-			int completed = ((num44 != 1) ? num44 : 0);
-			await SendAsync(stream, s, 1, 64, Packets.CashShopPurchased(num45, total, completed), "buy-cerashop64-purchased");
+            await SendCartLinesAsync(stream,s,Enumerable.Repeat(num45,num44).ToArray(),"buy-cerashop64-purchased");
 			if (isExpansion64)
 			{
 				if (expansionNewStage64 >= 1)
@@ -3567,7 +3582,7 @@ public sealed partial class GameServer
 			{
 				await SendAvatarInventoryAsync(stream,s);
 			}
-            else if (!isAvatar64 && CharStore.ShopPetEgg(offer64.Item))
+            else if (!isAvatar64 && (offer64.Item==24 || CharStore.ShopPetEgg(offer64.Item)))
             {
                 await SendPetsAsync(stream,s);
             }

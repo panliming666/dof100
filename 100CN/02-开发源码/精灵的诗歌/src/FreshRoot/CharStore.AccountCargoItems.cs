@@ -69,6 +69,11 @@ public static partial class Packets {
   uint item=BitConverter.ToUInt32(copy,at+2);
   if(states.TryGetValue(key,out var state)&&state.Item==item)
   {
+   if(state.EnchantCard==0 && state.TitleTable!=0 && state.TitleOption!=0)
+   {
+    BitConverter.GetBytes(state.TitleTable).CopyTo(copy,at+97);
+    BitConverter.GetBytes(state.TitleOption).CopyTo(copy,at+99);
+   }
    if(ModCatalog.ShowCard(state.EnchantCard)){BitConverter.GetBytes(state.EnchantCard).CopyTo(copy,at+14);copy[at+18]=state.EnchantStage;}
    if(MedalDaphne.HasSockets(state.Gems))Convert.FromHexString(state.Gems).CopyTo(copy,at+101);
    if(state.Emblems!=null)

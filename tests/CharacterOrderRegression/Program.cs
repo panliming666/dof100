@@ -20,6 +20,7 @@ var result = new Dictionary<string, object?> { ["scope"] = "character_order_town
 try
 {
     ServiceRepairCases.Rules(Check);
+    DecemberAuditCases.Rules(Check);
     List<CharRow> Rows() => Enumerable.Range(0, 5).Select(i => new CharRow(10 + i, "synthetic", i, "role" + i, 19, 0,
         "{\"level\":19,\"job\":0,\"gold\":12345,\"equipment\":[]}")).ToList();
     var original = Rows(); var rows = Rows();

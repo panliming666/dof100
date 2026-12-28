@@ -181,7 +181,7 @@ public sealed partial class GameServer
         }
         ApplyTicketRow(s,bought);
         int quantity = count == 1 ? 0 : count;
-        await SendAsync(stream,s,1,64,Packets.CashShopPurchased(sale,quantity,quantity),"appearance-bought64");
+        await SendCartLinesAsync(stream,s,System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(sale,quantity)),"appearance-bought64");
         await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(bought)),"appearance-wallet53");
         if (expand) await SendAvatarInventoryAsync(stream,s);
         else

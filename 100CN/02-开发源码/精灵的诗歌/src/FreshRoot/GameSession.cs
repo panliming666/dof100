@@ -8,6 +8,7 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    internal readonly string LogId=Guid.NewGuid().ToString("N");
     internal ushort CharacterOrderSequence;
     internal CharacterOrderReplay? CharacterOrderReplay;
     internal SoloPerks Perks = SoloPerks.Legacy;

@@ -243,6 +243,21 @@ public sealed partial class CharStore
             }
             state = WithAvatarInventory(state,items);
         }
+        else if (offer.Item==24)
+        {
+            if(offer.Count<=0 || offer.Count>int.MaxValue/quantity)return null;
+            var pets=PetInventory.Read(row);
+            int count=(int)(offer.Count*quantity);
+            var old=pets.FirstOrDefault(p=>PetInventory.IsFoodSlot(p.Slot)&&p.Item==24);
+            int slot=old?.Slot??FirstFreeSlot(pets.Select(p=>p.Slot).ToHashSet(),216,271);
+            if(slot<0 || (old?.Serial??0)>int.MaxValue-count)return null;
+            uint total=(old?.Serial??0)+(uint)count;
+            if(old==null)pets.Add(new(slot,24,total));
+            else pets[pets.IndexOf(old)]=old with {Serial=total};
+            try {state=PetInventory.Write(state,pets);}
+            catch(InvalidDataException){return null;}
+            grant=(slot,total,old==null);
+        }
         else if (ShopPetEgg(offer.Item))
         {
             // HatchPet resolves egg identity and slot from pet_inventory only.

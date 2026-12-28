@@ -76,12 +76,7 @@ public sealed partial class GameServer
         {
             ApplyTicketRow(s,saved);
             // A64 只在最后一组满足总数等于已处理数，单件仍为 0/0。
-            int completed=0;
-            foreach(var group in sales.GroupBy(x=>x))
-            {
-                completed+=group.Count();
-                await SendAsync(stream,s,1,64,Packets.CashShopPurchased(group.Key,total,total==0 ? 0 : completed),"collection-bought64");
-            }
+            await SendCartLinesAsync(stream,s,sales,"collection-bought64");
             // 发送变动格，随后用 53 回报点券余额，物品名称随客户端原有的物品号显示。
             await SendQuestInventoryChangesAsync(stream,s,before,saved);
             await ActivityFeedbackAsync(stream,s,$"典藏商城 · 已花费 {sales.Length*ModRules.CollectionPrice} 点券，{sales.Length} 个装扮礼盒已放入背包。");

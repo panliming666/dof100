@@ -86,7 +86,7 @@ public sealed partial class GameServer
         {
             if(entered)s.SendLock.Release();
         }
-        _log.LogDungeonProfile(batch.Events);
+        _log.LogDungeonProfile(batch.Events,TraceFields(s,"notify"));
         return batch.Events.Count;
     }
 }

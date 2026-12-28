@@ -37,6 +37,13 @@ public sealed partial class GameServer
         var aura=CharStore.GetWornAvatars(s.Selected!).SingleOrDefault(a=>a.Slot==9);
         uint town=BitConverter.ToUInt32(body,8);byte area=body[12];ushort x=BitConverter.ToUInt16(body,13),y=BitConverter.ToUInt16(body,15);
         var destination=AuraTravel.Value.Destinations.SingleOrDefault(d=>d.Town==town&&d.Area==area);
+        // A shared street can be missing from the old list. Use its native
+        // entrance and access restrictions instead of trusting arbitrary XY.
+        if(town==40 && area==0 && new TownResume(40,0,470,180,5).Allowed(s.Selected!))
+        {
+            destination=new(40,0,1);
+            x=470;y=180;
+        }
         if(!AuraTravel.Value.Auras.Contains(aura.ItemId)||destination==null||s.Selected!.Level<destination.Level||x>short.MaxValue||y>short.MaxValue||body[17]>7)
         {
             _log.Write($"DIAG aura-travel rejected unavailable aura/destination town={town} area={area}");

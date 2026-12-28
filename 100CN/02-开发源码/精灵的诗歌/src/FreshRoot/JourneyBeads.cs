@@ -22,7 +22,7 @@ internal static class DirectBeads
     internal static bool TargetAllowed(long id,long gear) =>
         id is >=490015891 and <=490015894
             ? gear is >0 and <=uint.MaxValue && LevelShops.PalaceProduct(100000304,(uint)gear) is { Gear:true }
-            : ForestCard(id)==0 || gear is 400330435 or 400330436;
+            : ForestCard(id)==0 && TitleRolls.Table(id)==0 || gear is 400330435 or 400330436;
 
     // CN100 Lindsay / Dorothy boxes 490023400..405. Each bead's STK names
     // its card. All twelve have a 10 second cooldown and no rarity floor.
@@ -37,7 +37,7 @@ internal static class DirectBeads
 
     internal static bool Active(long id) => id is >=490015891 and <=490015894 ||
         PalaceCard(id)!=0 || JourneySupplies.Beads.ContainsKey(id) ||
-        ForestCard(id)!=0 || NeoDimensionCN.Beads.ContainsKey(id) || ModCatalog.Data.Beads.ContainsKey(id);
+        ForestCard(id)!=0 || TitleRolls.Table(id)!=0 || NeoDimensionCN.Beads.ContainsKey(id) || ModCatalog.Data.Beads.ContainsKey(id);
 
     internal static CN100.Mods.ModRules.Bead? Find(long id)
     {
@@ -50,6 +50,7 @@ internal static class DirectBeads
         if (palace==490023374) return new(palace,1<<11,0,10000);
         if (palace!=0 && EnchantCards.Items.TryGetValue(palace,out var fromShop))
             return new(palace,fromShop.Slots,0,10000);
+        if (TitleRolls.Table(id)!=0) return new(0,1<<17,0,0);
         uint card=ForestCard(id);
         if (card!=0) return new(card,1<<17,0,0);
         if (NeoDimensionCN.Beads.TryGetValue(id,out uint key) &&
@@ -99,20 +100,25 @@ public sealed partial class CharStore
             (bead.MinRarity>0 && EquipmentMetadata.Rarity(equipment)<bead.MinRarity)) return null;
         var prev=GetCraftState(row).GetValueOrDefault(key)??new CraftState(equipment);
         if (!WeaponCraftCN.AllowEnchant(equipment) || prev.Item!=equipment || prev.GrowthUntil!=0 || prev.Type>=128 ||
-            prev.EnchantCard==bead.Card || !ConsumeCraft(bag,source,item,1)) return null;
+            bead.Card!=0 && prev.EnchantCard==bead.Card || !ConsumeCraft(bag,source,item,1)) return null;
         if (!bag.Any(x=>x.Slot==source) && !ClearBagPosition(root,row,source,false)) return null;
         if ((root["equipment_craft"]??=new JsonObject()) is not JsonObject records) return null;
+        ushort table=TitleRolls.Table(item);
+        ushort option=table==0?(ushort)0:TitleRolls.Draw(table);
         if (records[key.ToString()] is JsonObject old)
         {
             old[nameof(CraftState.EnchantCard)]=bead.Card;
             old[nameof(CraftState.EnchantStage)]=0;
+            old[nameof(CraftState.TitleTable)]=table;
+            old[nameof(CraftState.TitleOption)]=option;
         }
-        else records[key.ToString()]=JsonSerializer.SerializeToNode(prev with {EnchantCard=bead.Card,EnchantStage=0});
+        else records[key.ToString()]=JsonSerializer.SerializeToNode(prev with {EnchantCard=bead.Card,EnchantStage=0,TitleTable=table,TitleOption=option});
         string? state=WriteReceivedItems(row,root.ToJsonString(),bag);
         if (state==null) return null;
         var next=row with {StateJson=state};
         var planned=GetCraftState(next).GetValueOrDefault(key);
-        if (planned==null || planned.Item!=equipment || planned.EnchantCard!=bead.Card || planned.EnchantStage!=0)
+        if (planned==null || planned.Item!=equipment || planned.EnchantCard!=bead.Card || planned.EnchantStage!=0 ||
+            planned.TitleTable!=table || planned.TitleOption!=option)
             return null;
         return CommitCharacterState(row,state);
     }

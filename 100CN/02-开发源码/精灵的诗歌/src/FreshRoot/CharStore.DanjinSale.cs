@@ -79,12 +79,7 @@ public sealed partial class GameServer
         else
         {
             ApplyTicketRow(s,next);
-            int completed=0;
-            foreach (var group in products.GroupBy(x=>x))
-            {
-                completed+=group.Count();
-                await SendAsync(stream,s,1,64,Packets.CashShopPurchased(group.Key,total,total==0 ? 0 : completed),"danjin-sale64");
-            }
+            await SendCartLinesAsync(stream,s,products,"danjin-sale64");
             await SendQuestInventoryChangesAsync(stream,s,before,next);
             int gold=CharStore.GetGold(before)-CharStore.GetGold(next);
             int cera=CharStore.GetCera(before)-CharStore.GetCera(next);

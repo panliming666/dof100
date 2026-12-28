@@ -1,7 +1,17 @@
 using System.IO;using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
- private async Task HandlePersonalCargoMoveAsync(Stream stream,GameSession s,byte source,ushort sourceSlot,byte destination,ushort destinationSlot,uint count,uint item){
+ private async Task HandlePersonalCargoMoveAsync(Stream stream,GameSession s,byte source,ushort sourceSlot,byte destination,ushort destinationSlot,uint count,uint item,uint destinationItem){
+  if(source==2 && destination==2)
+  {
+   var saved=CurrentPlayer(s)&&s.Phase=="Town"
+       ? _store.SwapCargoSlots(s.Selected,sourceSlot,destinationSlot,item,destinationItem,count) : null;
+   if(saved==null){await SendAsync(stream,s,1,19,Packets.MoveItemspaceFail(2,2,2,item),"cargo-swap-rejected19");return;}
+   ApplyTicketRow(s,saved);
+   await SendAsync(stream,s,1,19,Packets.MoveItemspaceAck(2,sourceSlot,count,2,destinationSlot),"cargo-swap19");
+   await SendAsync(stream,s,0,13,Packets.PersonalCargo13(saved),"personal-cargo13");
+   return;
+  }
   var before=s.Selected;
   var moved=CurrentPlayer(s)&&s.Phase=="Town"&&(source==0&&destination==2||source==2&&destination==0)?_store.MovePersonalCargo(s.Selected,source==0,sourceSlot,destinationSlot,count,item):(Row:(CharRow)null,Slot:0);
   if(moved.Row==null){await SendAsync(stream,s,1,19,Packets.MoveItemspaceFail(2,source,destination,item),"personal-cargo-rejected19");

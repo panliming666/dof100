@@ -218,15 +218,7 @@ public sealed partial class GameServer
         else
         {
             ApplyTicketRow(s,saved);
-            // The native shop ends its wait when total == completed in ONE reply.
-            // Keep one reply per product, count processed rows across the basket.
-            // A single row keeps the original 0/0 convention.
-            int completed=0;
-            foreach (var g in products.GroupBy(id=>id))
-            {
-                completed+=g.Count();
-                await SendAsync(stream,s,1,64,Packets.CashShopPurchased(g.Key,total,total==0 ? 0 : completed),"service-purchased64");
-            }
+            await SendCartLinesAsync(stream,s,products,"service-purchased64");
             await SendDevilStatusAsync(stream,s);
         }
         if (s.Selected!=null)

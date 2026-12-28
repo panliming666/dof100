@@ -17,6 +17,12 @@ public sealed class NativeNetworkConfig
 
 public sealed partial class GameServer
 {
+    // A request may publish notifications to other sessions, including after
+    // an await. The request and recipient therefore have separate identities.
+    private readonly AsyncLocal<string?> _requestLog=new();
+    private string TraceFields(GameSession s,string kind) =>
+        $" sid={s.LogId} char={s.Selected?.Id??0} req={_requestLog.Value??"-"} kind={kind}";
+
     private readonly AsyncLocal<GameSession?> _nativeCommandSession=new();
     private sealed class NativeCommandScope:IDisposable
     {
@@ -54,12 +60,13 @@ public sealed partial class GameServer
             if(!compressed&&cls==0&&opcode==37)body=ProjectMastery(session,body);
             ushort sequence=compressed?(ushort)0:session.Seq++;
             byte[] packet=Wire.EncodeServer(cls,opcode,sequence,body,compressed);
-            _log.LogOp("S2C","game",opcode,body.Length,what+(compressed?" compressed seq=0":$" seq={sequence}"));
+            _log.LogOp("S2C","game",opcode,body.Length,what+(compressed?" compressed seq=0":$" seq={sequence}")+
+                TraceFields(session,cls==1?"reply":"notify"));
             await stream.WriteAsync(packet,deadline.Token);
             if(completed!=null)
             {
                 var snapshot=Wire.EncodeServer(0,342,0,completed,true);
-                _log.LogOp("S2C","game",342,completed.Length,completedTag+" compressed seq=0");
+                _log.LogOp("S2C","game",342,completed.Length,completedTag+" compressed seq=0"+TraceFields(session,"notify"));
                 await stream.WriteAsync(snapshot,deadline.Token);
             }
         }
