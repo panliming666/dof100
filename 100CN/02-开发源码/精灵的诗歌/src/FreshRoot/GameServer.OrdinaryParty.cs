@@ -198,9 +198,11 @@ public sealed partial class GameServer
             if(op==45)
             {
                 var target=OrdinaryRoomAt(s,body[0],body[1]);
-                if(target.MapId==s.MapId && target.Index==s.Room){await SendAsync(stream,s,1,45,Packets.Ack(),"ordinary-room-replay45");return true;}
+                bool layer=StormEpisodeLayerMove(s,body);
+                if(!layer && target.MapId==s.MapId && target.Index==s.Room){await SendAsync(stream,s,1,45,Packets.Ack(),"ordinary-room-replay45");return true;}
                 if(people[0]!=s || people.Any(p=>p.SettlementStarted || !RoomClearedFor(p)) || target.Index<0 ||
-                    !OrdinaryAdjacent(s,body[0],body[1]))
+                    (layer ? people.Any(p=>p.PlayerDead || !StormEpisodeLayerMove(p,body) || !StoryRoomCleared(p,p.MapId))
+                           : !OrdinaryAdjacent(s,body[0],body[1])))
                 {await SendAsync(stream,s,1,45,Packets.Fail(20),"ordinary-room-denied45");return true;}
             }
             if(op==39 && s.PlayerDead)return true;

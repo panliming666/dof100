@@ -679,13 +679,19 @@ public sealed partial class GameServer
 	 }
 	}
 
+    // Play guide 05 checks the real weapon slot on entering Seria's room, before
+    // TownBurst. The appearance summary alone does not populate the actor's gear.
+    internal static byte[] SelectedActorProfile(CharRow actor,IReadOnlyList<(int Skill,int Level)> skills,int adventureLevel)
+        => Packets.Mode1Dynamic(CharStore.EquipmentForClient(actor),skills,CharStore.GetExp(actor),
+            S100LogBytes.DungeonOp2_549,CharStore.GetWornAvatars(actor),CharStore.GetUnsealed(actor),
+            actor.Job,actor.Level,CharStore.GetGrowType(actor),CharStore.GetEquipSlotStat(actor),
+            CharStore.GetCraftState(actor),CharStore.GetDurability(actor),CharStore.GetChangeAbility(actor),
+            adventureLevel:adventureLevel);
+
     private byte[] SelectedUserInfo549For(GameSession s)
     {
-        // This initial Mode1 carries no equipment, but the same native level.
         var actor=s.Selected;
-        var profile=Packets.Mode1Dynamic(Array.Empty<(int,uint)>(),Mode1SkillsFor(s),
-            CharStore.GetExp(actor),S100LogBytes.DungeonOp2_549,null,null,actor.Job,actor.Level,
-            CharStore.GetGrowType(actor),CharStore.GetEquipSlotStat(actor),adventureLevel:NativeAdventureLevelFor(s));
+        var profile=SelectedActorProfile(actor,Mode1SkillsFor(s),NativeAdventureLevelFor(s));
         FillUserChannel(profile,s);
         BitConverter.GetBytes(checked((ushort)actor.Id)).CopyTo(profile,26);
         return profile;
@@ -798,7 +804,11 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "select-op1-28");
 		await SendAsync(stream, s, 0, 105, new byte[1], "select-105");
 		await SendAsync(stream, s, 0, 2, UserInfo637For(s, 1), "select-userinfo637");
+        if (s.Selected is {} equipped && CharStore.WearsLearnedLightSword(equipped))
+            await SendAsync(stream,s,0,19,SkillPacketFor(s),"select-lightsword-skill19");
 		await SendAsync(stream, s, 0, 2, SelectedUserInfo549For(s), "select-userinfo-character");
+        // N345 initializes the title quest list. Resetting it on ordinary quest
+        // changes or dungeon exit stalls the client and triggers a C409 burst.
 		await SendAsync(stream, s, 0, 345, new byte[20], "select-345");
 		_log.Write($"DIAG select-quest561 id={s.Selected?.Id} active=[{string.Join(",", s.AcceptedQuests)}]");
 		await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
@@ -3739,12 +3749,11 @@ public sealed partial class GameServer
 			if (s.Selected != null && CharStore.GetCompletedQuests(s.Selected).Contains(noti))
 			{
 				// DIAG fix-op31-completed: 已完成的任务不再回成功 ACK（否则客户端以为接取成功、引导反复恢复）。
-				// 只从已接里去掉并持久化，然后回 Fail 让客户端自动取消该引导；手册刷新（345/561/342/21）照常发。
+				// 只从已接里去掉并持久化，然后回 Fail 让客户端自动取消该引导；手册刷新（561/342/21）照常发。
 				s.AcceptedQuests.Remove(noti);
 				PersistAcceptedQuests(s);
 				_log.Write($"DIAG fix-op31-completed id={s.Selected?.Id} quest={noti} already-completed -> Fail, guide auto-cancel");
 				await SendAsync(stream, s, 1, 31, Packets.Fail(20), "quest-accept31-completed");
-				await SendAsync(stream, s, 0, 345, new byte[20], "quest-zero345");
 				await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
 				    "quest-active561", "quest-snapshot342");
 				await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.Available(s.Selected, Activities)), "quest-list21");
@@ -3788,7 +3797,6 @@ public sealed partial class GameServer
             if (alreadyAccepted31 && !shared && noti!=3273 && step31==0)
                 shared=await ResumeStoryEventAsync(stream,s,noti,refresh:false);
 			if (alreadyAccepted31 && !shared) break;
-			await SendAsync(stream, s, 0, 345, new byte[20], "quest-zero345");
 			_log.Write($"DIAG accept-quest561 id={s.Selected?.Id} quest={noti} active=[{string.Join(",", s.AcceptedQuests)}]");
 			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
 			    "quest-active561", "quest-snapshot342");
@@ -3835,7 +3843,6 @@ public sealed partial class GameServer
             s.PendingStoryWalk=null;
             _log.Write($"DIAG giveup-quest32 id={s.Selected.Id} quest={num37} active=[{string.Join(",",s.AcceptedQuests)}]");
 			await SendAsync(stream, s, 1, 32, Packets.GiveupQuestAck((uint)num37), "ack-giveup32");
-			await SendAsync(stream, s, 0, 345, new byte[20], "giveup-quest-zero345");
 			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
 			    "giveup-quest-active561", "giveup-quest-snapshot342");
 			await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected.Level, QuestCatalog.Available(s.Selected, Activities)), "giveup-quest-list21");
@@ -5638,6 +5645,7 @@ public sealed partial class GameServer
             // coordinate. Its own battle gate must run before the ordinary
             // same-cell replay check, which would otherwise swallow C45.
             if(await HandleAwakeningTrialMoveAsync(stream,s,body))break;
+            if(StormEpisodeLayerMove(s,body) && await HandleExtendedQuestMoveAsync(stream,s,body))break;
             if(s.ActiveDungeonRoute==null && body.Length>=2 && OrdinaryPartySelection(s,s.DungeonId))
             {
                 var target=OrdinaryRoomAt(s,body[0],body[1]);
@@ -6411,7 +6419,6 @@ public sealed partial class GameServer
             if(exitTown==AeternaStory.Town) await PublishExpeditionAsync(stream,s);
             await PublishWatcherBalanceAsync(stream,s,"exit-2086");
 			await SendAsync(stream, s, 0, 1734, s.Selected!=null?RewardCountsFor(_store.FindCharacter(s.Selected.Id)??s.Selected):S100LogBytes.ExitOp1734.ToArray(), "exit-1734");
-			await SendAsync(stream, s, 0, 345, S100LogBytes.ExitOp345.ToArray(), "exit-345");
 			_log.Write($"DIAG exit-quest561 id={s.Selected?.Id} active=[{string.Join(",", s.AcceptedQuests)}]");
 			await SendQuestSnapshotAsync(stream, s, s.Selected, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected),
 			    "exit-quest561", "exit-snapshot342");

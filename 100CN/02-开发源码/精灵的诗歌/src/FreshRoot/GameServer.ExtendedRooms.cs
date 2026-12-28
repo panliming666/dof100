@@ -41,12 +41,26 @@ public sealed partial class GameServer {
      return StoryRoomCleared(s,s.MapId);
  }
 
+ // Quest 12171 uses two maps at (1,0). C45 byte 10 distinguishes the
+ // cinematic layer switch from a repeated request for the current room.
+ private static bool StormEpisodeLayerMove(GameSession s,byte[] body) =>
+     s.DungeonId==100000196 && s.SpecialRunKind==0 && s.ActiveDungeonRoute==null &&
+     s.Room==1 && s.MapId is 100000487 or 100000488 &&
+     body.Length is 64 or 100 && body[0]==1 && body[1]==0 && body[10]==1;
+
  private async Task<bool> HandleExtendedQuestMoveAsync(Stream stream,GameSession s,byte[] body){
   if(s.DungeonId is not (100000196u or 100000163u or 100000164u or 100000165u or MiangPrologue))return false;
   if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||body.Length is not (64 or 100)||body[10]>1)return true;
   byte x=body[0],y=body[1],transition=0;uint target;int index;
   if(body[10]==1){
-   if(s.DungeonId==100000196u){if(x!=1||y!=0)return true;if(s.MapId==100000487u){target=100000488u;transition=1;}else if(s.MapId==100000488u){target=100000487u;transition=2;}else return true;index=1;}else{
+   if(s.DungeonId==100000196u){
+    if(!StormEpisodeLayerMove(s,body) || s.PlayerDead || s.SettlementStarted || !StoryRoomCleared(s,s.MapId)){
+     await SendAsync(stream,s,1,45,Packets.Fail(20),"storm-episode-layer-denied45");
+     return true;
+    }
+    (target,transition)=s.MapId==100000487u ? (100000488u,(byte)1) : (100000487u,(byte)2);
+    index=1;
+   }else{
    if(s.DungeonId!=MiangPrologue||x!=6||y!=1)return true;
    if(s.MapId==MiangPrologueScene){target=MiangPrologueBoss;transition=1;}else if(s.MapId==MiangPrologueBoss){target=MiangPrologueScene;transition=2;}else return true;index=8;}
   }else{(target,index)=Packets.RoomAt(s.DungeonId,x,y);if(index<0||target==s.MapId)return true;}

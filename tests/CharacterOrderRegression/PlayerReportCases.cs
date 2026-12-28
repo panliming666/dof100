@@ -7,6 +7,18 @@ internal static class PlayerReportCases
     internal static void Rules(Action<bool,string> check)
     {
         var row=new CharRow(1,"test",0,"test",100,0,"{}");
+        var equipped=row with {StateJson="""
+            {"equipment":[[11,101010950]],"equipment_craft":{"65547":{"Item":101010950,"Type":3,"Upgrade":12}},"durability":{"65547":45}}
+            """};
+        var entry=GameServer.SelectedActorProfile(equipped,[(40,10)],7);
+        check(entry[133]==1 && entry[134]==12 && BitConverter.ToUInt32(entry,135)==101010950 &&
+            entry[143]==12 && BitConverter.ToUInt16(entry,144)==45 && entry[161]==3 &&
+            entry[275]==1 && BitConverter.ToUInt16(entry,276)==40 && entry[278]==10,
+            "first selection Mode1 includes the real +12 weapon, durability and skills before Seria entry");
+        var empty=GameServer.SelectedActorProfile(row with {StateJson="""{"equipment":[],"inventory":[[9,101010950,1]]}"""},[],0);
+        var visual=GameServer.SelectedActorProfile(row with {StateJson="""{"equipment":[[10,101600018]]}"""},[],0);
+        check(empty[133]==0 && empty.Length==183 && visual[133]==1 && visual[134]!=12,
+            "reselection clears the main hand when only a bag weapon or cosmetic remains");
         var past=PastQuests.Plan(row);
         check(past.Contains(4740u) && !past.Any(id=>id is >=4741 and <=4745) &&
             !PastQuests.Plan(row with {Level=35}).Contains(4740u) && LevelStory.ExcludedFromSkip(4740),

@@ -271,6 +271,56 @@ internal static class ServiceRepairCases
         config=store.SaveOperatingRules(config with {Offers=config.Offers.Where(o=>o.Id!=17).ToArray()});
         config=store.SaveOperatingRules(config with {Offers=[..config.Offers,oldOffer]});
         check(config.Offers.Single(o=>o.Id==17).Version>oldOffer.Version,"removing and re-listing an offer cannot revive an old price quote");
+        // Exercise the actual selection burst before TownBurst can mask an empty actor.
+
+        var login=store.FindCharacter(role.Id)!;
+        var loginState=JsonNode.Parse(login.StateJson)!.AsObject();
+        loginState["equipment"]=JsonNode.Parse("[[10,101600018],[11,101010950]]");
+        loginState["durability"]=JsonNode.Parse("""{"65547":45}""");
+        loginState["equipment_craft"]=JsonNode.Parse("""{"65547":{"Item":101010950,"Type":3,"Upgrade":12}}""");
+        login=(CharRow)commit.Invoke(store,[login,loginState.ToJsonString()])!;
+        var selecting=new GameSession{Authed=true,Account=account,Selected=login,Roster=store.ListCharacters(account),
+            Stream=memory,Phase="CharacterList",GamePort=cfg.GamePort};
+        memory.SetLength(0);
+        await Invoke("SelectBurstAsync",memory,selecting);
+        var burst=Frames();
+        var first=burst.First(f=>f.Class==0 && f.Op==2 && f.Body[0]==1).Body;
+        int hand=134+Packets.Mode1RowLength(10);
+        check(first[133]==2 && first[134]==10 && first[hand]==12 && BitConverter.ToUInt32(first,hand+1)==101010950 &&
+            first[hand+9]==12 && BitConverter.ToUInt16(first,hand+10)==45 && !burst.Any(f=>f.Class==0 && f.Op==23),
+            "selection sends the saved main weapon beside its cosmetic before the initial area transition");
+
+        check(burst.Count(f=>f.Class==0 && f.Op==345)==1,"initialize the title list once on selection");
+        s=selecting;
+        ((ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(game)!)[role.Id]=s;
+        s.Phase="Town";s.Town=78;s.Area=0;
+        Seed(root=>{root["completed_quests"]=JsonNode.Parse("[12170]");root["accepted_quests"]=new JsonArray();});
+        bool QuestSyncOnly()=>Frames().All(f=>f.Op!=345) &&
+            Frames().Where(f=>f.Class==0 && f.Op is 561 or 342 or 21).Select(f=>(int)f.Op).SequenceEqual([561,342,21]);
+        await Send(31,[31,0,0x8a,0x2f]);
+        check(!Ack(31) && QuestSyncOnly(),"already completed quest resyncs without resetting titles");
+        await Send(31,[31,0,0x8b,0x2f]);
+        check(Ack(31) && QuestSyncOnly() && CharStore.GetAcceptedQuests(store.FindCharacter(role.Id)!).Contains(12171u),
+            "accept storm episode with immediate ordered quest updates and no title reset");
+
+        s.Phase="Dungeon";s.DungeonId=100000196;s.MapId=100000487;s.Room=1;
+        var layer=new byte[100];layer[0]=1;layer[10]=1;
+        bool Changed(uint map,byte transition)=>s.MapId==map && Ack(45) &&
+            Frames().Any(f=>f.Class==0 && f.Op==29 && f.Body[2]==transition && BitConverter.ToUInt32(f.Body,14)==map);
+        await Send(45,layer);
+        check(!Ack(45) && s.MapId==100000487,"uncleared surface cannot enter a second layer");
+        s.KilledByMap[s.MapId]=[4100,4101,4102,4103,4104];
+        await Send(45,[1,0,..new byte[98]]);
+        check(Ack(45) && Frames().All(f=>f.Op!=29),"ordinary same-cell replay still emits no new room");
+        await Send(45,layer);
+        check(Changed(100000488,1),"storm 12171 same-cell cinematic loads the next map instead of ACK only");
+        s.Phase="Dungeon";s.KilledByMap[s.MapId]=Packets.BaseRoomMonsters(s.MapId).Select(m=>(uint)m.Item1).ToHashSet();
+        await Send(45,layer[..64]);
+        check(Changed(100000487,2),"storm layer returns to the cleared surface");
+        s.Phase="Dungeon";
+        await Send(45,[2,0,..new byte[98]]);
+        check(Changed(100000548,0),"storm boss room is reachable via the right exit");
+
         var reopened=new CharStore(cfg,log,output);
         check(reopened.FindCharacter(role.Id)!.Name==newName && reopened.FindCharacter(role.Id)!.StateJson==store.FindCharacter(role.Id)!.StateJson,"rename, rewards and receipts survive a fresh MySQL snapshot load");
         before=store.FindCharacter(role.Id)!;
