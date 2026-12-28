@@ -68,7 +68,20 @@ public static partial class Packets {
  private sealed record BladeRoom(uint Id,byte X,byte Y,long[][] Monsters);
  // 仿 SpecialDungeons.LoadSpecialDungeonRooms: 房间灌入 StartMapRooms.
  // 由 SpecialDungeons.cs 的 LoadSpecialDungeonRooms 末尾调用.
- private static void LoadBladeSongRooms(){using var f=typeof(Packets).Assembly.GetManifestResourceStream("FreshRoot.blade-dungeon-rooms.json")!;foreach(var r in JsonSerializer.Deserialize<BladeRoom[]>(f)!)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}
+ private static void LoadBladeSongRooms(){
+  LoadBladeLayers();
+  using var f=typeof(Packets).Assembly.GetManifestResourceStream("FreshRoot.blade-dungeon-rooms.json")!;foreach(var r in JsonSerializer.Deserialize<BladeRoom[]>(f)!)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}
+ // CN100 blade_scenario MAP monster order. The final dummy is removed by
+ // CMT 13768 / 13765. Other actors are not the terminal objective.
+ private static void LoadBladeLayers(){
+  void Add(uint map,byte x,byte y,params uint[] codes) =>
+   StartMapRooms[map]=(x,y,codes.Select((code,i)=>((ushort)(402+i),code,(byte)0,
+      (byte)(code==70216?3:0),(byte)0,(byte)255)).ToArray());
+  Add(100003177,0,0,61703,600,600,8,8,600);
+  Add(100003179,2,0,61703,1016,1016,61703,8,8,8);
+  Add(100003215,2,2,70216);
+  Add(100003216,3,0,109013012,109013013,109013014,70216);
+ }
  // 刃影击杀经验: monsterexp.tbl[basis] x etc 修正 (不叠通用 LevelPenalty,
  // etc 修正表已含等级差). difficultyIndex 0=普通, 与 MonsterKillExp 同口径.
  public static uint BladeKillExp(int basisLevel,int charLevel,int difficultyIndex){

@@ -4948,6 +4948,7 @@ public sealed partial class GameServer
             s.FreeCardIndex=s.PaidCardIndex=-1;s.CardRound=null;
             ClearPreviousCards(s);
             s.PendingWisdomLayer=false;
+            s.PendingStoryLayerSource=0;
 			s.DungeonEnteredAt = ordinaryPrepaid ? _ordinaryEntry.Value.Run.Entered : DateTimeOffset.UtcNow;
             StartStormWeek(s,entryBefore);
             expeditionEntry?.Begin();
@@ -5264,6 +5265,8 @@ public sealed partial class GameServer
 				_log.Write($"DIAG monster-death-ignored id={s.Selected?.Id} map={s.MapId} actor={sid}");
 				break;
 			}
+            if(BladeTerminal(s,sid) && (!CurrentPlayer(s) || s.SettlementStarted || s.SettlementPublished ||
+               !BladeSongRestrictions.IsBladeSongChar(s.Selected) || !AwakeningTrial.DeathFrame(body)))break;
             if(await HandleStoryElevator3352RemovalAsync(stream,s,sid,body))break;
             if(s.MiangRun!=null)
             {
@@ -5316,7 +5319,7 @@ public sealed partial class GameServer
             bool crowRescueExit=s.SpecialRunKind==11 && s.BlackCrow is {} rescueRun &&
                 rescueRun.EntryDungeon==s.DungeonId &&
                 TryGetRoomMonsterFor(s,(ushort)sid,out var rescueCode,out _,out _) && rescueRun.IsRescueTrigger(rescueCode);
-            bool sceneRemoval=crowRescueExit || StoryBoss.NoReward(s,sid) ||
+            bool sceneRemoval=crowRescueExit || BladeTerminal(s,sid) || StoryBoss.NoReward(s,sid) ||
                 (s.Land!=null && LostLandCN.Team(s.MapId,sid)==0) ||
                 ((s.DarkRun!=null || s.SanctuaryRun!=null || KurunCN.Is(s.DungeonId)) && Packets.IsExtendedFriend(s.MapId,sid)) ||
                 (s.ActiveDungeonRoute is { Quest: > 0 } storyRoute && storyRoute.Quest == s.SirocoChainQuest &&
@@ -5556,6 +5559,11 @@ public sealed partial class GameServer
                 await SendWisdomRoomAsync(stream,s,100000656,2,1);
                 break;
             }
+            if(s.PendingStoryLayerSource==s.MapId && CanSwitchStormLayer(s) && StoryRoomCleared(s,s.MapId))
+            {
+                await SwitchStormLayerAsync(stream,s);
+                break;
+            }
             var storyLayout = s.ActiveDungeonRoute?.Dungeon==s.DungeonId ? s.ActiveDungeonRoute : null;
             if (storyLayout is { Quest: > 0 }) await RecordStoryRoomAsync(stream,s,storyLayout);
 			if (!s.SettlementStarted && s.DungeonId != 7115 && (s.MiangRun!=null
@@ -5577,7 +5585,8 @@ public sealed partial class GameServer
                 : s.SpecialRunKind==11 ? BlackCrowRun.BossDefeated(s)
                 : SiroccoRandom.Current(s) is {} randomFloor ? randomFloor.Boss.Id==s.MapId
                 : s.SpecialRunKind is 5 or 7 or 8 or 9 or 10 ? SpecialDungeons.Find(s.DungeonId)?.Boss==s.MapId
-                : Packets.IsBossRoom(s.MapId) || BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)))
+                : BladeTerminal(s,sid) || (!BladeStorySurface(s) &&
+                  (Packets.IsBossRoom(s.MapId) || BladeSongDungeons.IsBossRoom(s.DungeonId,s.MapId)))))
 			{
 				int roomCount=(s.Expedition!=null || s.MiangRun!=null || RubyFloor03.Managed(s.DungeonId) ||
                     SiroccoRandom.Current(s)!=null) ? RoomMonstersFor(s).Length : Packets.RoomMonsterCount(s.MapId);
@@ -5591,7 +5600,7 @@ public sealed partial class GameServer
                     SiroccoRandom.Current(s)!=null ? RoomClearedFor(s) :
                     Ekern.Is(s.DungeonId) ? Ekern.Won(s) :
                     storyLayout is { Quest: > 0 } ? StoryRoomCleared(s,s.MapId) :
-                    Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount) &&
+                    BladeTerminal(s,sid) || Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount) &&
                     (s.GrowthRun == null || GrowthBossDefeated(s)) &&
                     (s.DungeonId!=CharStore.RevelationDungeon || Revelation.Won(s)) &&
                     (s.AccelerationRun == null || AccelerationBossDefeated(s)) &&
@@ -5607,6 +5616,8 @@ public sealed partial class GameServer
                         (100000165,100000311) => 6228,
                         (100000196,100000548) => 12171,
                         (MiangPrologue,MiangPrologueBoss) => 8720,
+                        (100002463,100003180) when BladeSongRestrictions.IsBladeSongChar(s.Selected) => 12456,
+                        (100002465,100003215) when BladeSongRestrictions.IsBladeSongChar(s.Selected) => 12458,
                         _ => 0
                     };
                     if(wisdomQuest!=0&&s.Selected!=null&&s.Account==s.Selected.AccountId&&s.AcceptedQuests.Contains(wisdomQuest)) {
@@ -5654,6 +5665,7 @@ public sealed partial class GameServer
             // coordinate. Its own battle gate must run before the ordinary
             // same-cell replay check, which would otherwise swallow C45.
             if(await HandleAwakeningTrialMoveAsync(stream,s,body))break;
+            if(await HandleBladeLayerAsync(stream,s,body))break;
             if(WisdomLayerRequest(s,body) && await HandleWisdomMoveAsync(stream,s,body))break;
             if(StormEpisodeLayerMove(s,body) && await HandleExtendedQuestMoveAsync(stream,s,body))break;
             if(s.ActiveDungeonRoute==null && body.Length>=2 && OrdinaryPartySelection(s,s.DungeonId))

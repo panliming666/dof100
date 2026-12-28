@@ -48,6 +48,24 @@ public sealed partial class GameServer
             GraveTowerCN.Dungeon or SoulRushCN.Dungeon or GatheringRun.Dungeon or DestinyCN.Dungeon or 11006 or 11007) &&
         SoulTournament.Find(dungeon)==null && SoulTournament.PublicEvent(dungeon)==null;
 
+    // OrdinaryRoomAt only indexes the surface. Resolve scripted same-cell
+    // requests before replay/adjacency checks, including an explicit TO ORIGIN.
+    internal static SirocoQuestChain.Room? StoryLayerTarget(GameSession s,byte[] body)
+    {
+        if(s.ActiveDungeonRoute is not {Quest:>0} route || route.Dungeon!=s.DungeonId ||
+            route.Quest!=s.SirocoChainQuest || body.Length is not (64 or 100) || body[10]>1 ||
+            SirocoQuestChain.CurrentRoom(route,s) is not {} here || here.X!=body[0] || here.Y!=body[1])return null;
+        return body[10]==1 ? SirocoQuestChain.NextLayer(route,here) :
+            here.Layer ? route.Rooms.FirstOrDefault(r=>r.X==here.X && r.Y==here.Y && !r.Layer) : null;
+    }
+
+    internal static bool CanShareStoryLayer(GameSession leader,GameSession[] members,byte[] body,SirocoQuestChain.Room next) =>
+        members.Length>0 && members[0]==leader && members.All(p=>
+            p.Phase=="Dungeon" && p.DungeonId==leader.DungeonId && p.MapId==leader.MapId &&
+            p.SirocoChainQuest==leader.SirocoChainQuest && !p.SettlementStarted && !p.SettlementPublished &&
+            !p.PlayerDead && StoryLayerTarget(p,body)==next && StoryRouteDoors.CanMove(p,p.ActiveDungeonRoute!,next) &&
+            StoryFullClear.CanMove(p,next.Id));
+
     private bool PlanOrdinaryEntry(GameSession s,CharRow before,EpicQuests.Entry? rule,StoryEntry.Door? door,bool ringStone)
     {
         if(_ordinaryEntry.Value is not {Preparing:true} batch)return false;
@@ -202,14 +220,23 @@ public sealed partial class GameServer
                     StoryRoomCleared(p,p.MapId)!=StoryRoomCleared(s,s.MapId)))
                 {await SendAsync(stream,s,1,45,Packets.Fail(20),"wisdom-party-layer-denied45");return true;}
             }
+            else if(op==45 && StormEpisodeLayerMove(s,body))
+            {
+                if(people[0]!=s || people.Any(p=>!CanSwitchStormLayer(p) || !StormEpisodeLayerMove(p,body) ||
+                    StoryRoomCleared(p,p.MapId)!=StoryRoomCleared(s,s.MapId)))
+                {await SendAsync(stream,s,1,45,Packets.Fail(20),"storm-party-layer-denied45");return true;}
+            }
+            else if(op==45 && StoryLayerTarget(s,body) is {} next)
+            {
+                if(!CanShareStoryLayer(s,people,body,next))
+                {await SendAsync(stream,s,1,45,Packets.Fail(20),"story-party-layer-denied45");return true;}
+            }
             else if(op==45)
             {
                 var target=OrdinaryRoomAt(s,body[0],body[1]);
-                bool layer=StormEpisodeLayerMove(s,body);
-                if(!layer && target.MapId==s.MapId && target.Index==s.Room){await SendAsync(stream,s,1,45,Packets.Ack(),"ordinary-room-replay45");return true;}
+                if(target.MapId==s.MapId && target.Index==s.Room){await SendAsync(stream,s,1,45,Packets.Ack(),"ordinary-room-replay45");return true;}
                 if(people[0]!=s || people.Any(p=>p.SettlementStarted || !RoomClearedFor(p)) || target.Index<0 ||
-                    (layer ? people.Any(p=>p.PlayerDead || !StormEpisodeLayerMove(p,body) || !StoryRoomCleared(p,p.MapId))
-                           : !OrdinaryAdjacent(s,body[0],body[1])))
+                    !OrdinaryAdjacent(s,body[0],body[1]))
                 {await SendAsync(stream,s,1,45,Packets.Fail(20),"ordinary-room-denied45");return true;}
             }
             if(op==39 && s.PlayerDead)return true;

@@ -149,6 +149,7 @@ public sealed partial class GameServer {
    if(target==null)return true;
    transition=(byte)(target.Layer?1:2);
   }
+  else if(StoryLayerTarget(s,body) is {} origin){target=origin;transition=2;}
   else target=layout.Rooms.FirstOrDefault(r=>r.X==x&&r.Y==y&&!r.Layer);
   if(target==null || (target.Id==s.MapId &&
      !SirocoQuestChain.SameMapWarp(layout,SirocoQuestChain.CurrentRoom(layout,s),target)))return true;

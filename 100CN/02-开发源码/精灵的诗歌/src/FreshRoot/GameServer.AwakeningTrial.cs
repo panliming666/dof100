@@ -20,7 +20,11 @@ public sealed partial class GameServer {
    if(s.KilledByMap.TryGetValue(s.MapId,out var prior)&&prior.Contains(actor))return true;
    RecordTrialDeath(s,s.MapId,actor);s.Kills++;
    await SendAsync(stream,s,0,38,EnemyGround(s,true,(ushort)actor,0,[]),"awakening-trial-death38");
-   _log.Write($"DIAG awakening-trial-apc char={s.Selected.Id} actor={actor} all={AwakeningTrial.BattleEnded(s)}");return true;
+   _log.Write($"DIAG awakening-trial-apc char={s.Selected.Id} actor={actor} all={AwakeningTrial.BattleEnded(s)}");
+   if(s.PendingStoryLayerSource==AwakeningTrial.Battle && AwakeningTrial.BattleEnded(s) &&
+      !s.PlayerDead && !s.SettlementStarted && !s.SettlementPublished)
+    await SendTrialRoomAsync(stream,s,AwakeningTrial.Layer,1,1);
+   return true;
   }
   // Room_For_Memory3.act destroys the dummy (107009972) on the
   // terminal layer. This is a scene end, never another opponent kill.
@@ -41,7 +45,11 @@ public sealed partial class GameServer {
      body.Length is not (64 or 100)||body[10]>1)return true;
   byte x=body[0],y=body[1];bool layer=body[10]==1;uint target;byte transition=0;
   if(layer){
-   if(x!=1||y!=0||!AwakeningTrial.BattleEnded(s))return true;
+   if(x!=1||y!=0||s.PlayerDead||s.SettlementStarted||s.SettlementPublished)return true;
+   if(!AwakeningTrial.BattleEnded(s)){
+    if(s.MapId==AwakeningTrial.Battle)s.PendingStoryLayerSource=s.MapId;
+    return true;
+   }
    if(s.MapId==AwakeningTrial.Battle){target=AwakeningTrial.Layer;transition=1;}
    else if(s.MapId==AwakeningTrial.Layer){target=AwakeningTrial.Battle;transition=2;}
    else return true;
@@ -50,10 +58,15 @@ public sealed partial class GameServer {
    if(target==s.MapId)return true;
    if(s.MapId!=AwakeningTrial.Entry&&s.MapId!=AwakeningTrial.Battle&&s.MapId!=AwakeningTrial.Layer)return true;
   }
+  await SendTrialRoomAsync(stream,s,target,x,transition);
+  return true;
+ }
+ private async Task SendTrialRoomAsync(Stream stream,GameSession s,uint target,byte x,byte transition){
+  s.PendingStoryLayerSource=0;
   s.MapId=target;s.Room=x;s.RoomKills.Clear();s.Phase="DungeonSelect";
   s.KilledByMap.TryGetValue(target,out var dead);var packet=Packets.StartMap(target,523124044,dead);packet[2]=transition;
   await SendAsync(stream,s,1,45,new byte[]{1},"awakening-trial-move45");
   await SendAsync(stream,s,0,29,packet,"awakening-trial-room29");
-  _log.Write($"DIAG awakening-trial-room char={s.Selected.Id} map={target} mode={transition}");return true;
+  _log.Write($"DIAG awakening-trial-room char={s.Selected.Id} map={target} mode={transition}");
  }
 }

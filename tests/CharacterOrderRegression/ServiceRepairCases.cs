@@ -308,12 +308,22 @@ internal static class ServiceRepairCases
         bool Changed(uint map,byte transition)=>s.MapId==map && Ack(45) &&
             Frames().Any(f=>f.Class==0 && f.Op==29 && f.Body[2]==transition && BitConverter.ToUInt32(f.Body,14)==map);
         await Send(45,layer);
-        check(!Ack(45) && s.MapId==100000487,"uncleared surface cannot enter a second layer");
-        s.KilledByMap[s.MapId]=[4100,4101,4102,4103,4104];
+        check(s.MapId==100000487 && s.PendingStoryLayerSource==s.MapId && Frames().All(f=>f.Op is not (29 or 45)),
+            "waiting for the final storm kill neither acknowledges nor loads the second layer");
+        byte[] Kill(uint actor)
+        {
+            var report=new byte[88];
+            BitConverter.GetBytes(actor).CopyTo(report,0);BitConverter.GetBytes((ushort)role.Id).CopyTo(report,4);
+            report[30]=1;
+            return report;
+        }
+        s.KilledByMap[s.MapId]=[4101,4102,4103,4104];
         await Send(45,[1,0,..new byte[98]]);
         check(Ack(45) && Frames().All(f=>f.Op!=29),"ordinary same-cell replay still emits no new room");
         await Send(45,layer);
-        check(Changed(100000488,1),"storm 12171 same-cell cinematic loads the next map instead of ACK only");
+        await Send(39,Kill(4100));
+        check(Changed(100000488,1) && s.PendingStoryLayerSource==0 && !s.KilledByMap.ContainsKey(100000488),
+            "storm 12171 drains the queued move exactly once after the last surface kill");
         s.Phase="Dungeon";s.KilledByMap[s.MapId]=Packets.BaseRoomMonsters(s.MapId).Select(m=>(uint)m.Item1).ToHashSet();
         await Send(45,layer[..64]);
         check(Changed(100000487,2),"storm layer returns to the cleared surface");
@@ -367,6 +377,101 @@ internal static class ServiceRepairCases
         await Send(34,handIn);
         check(!Ack(34) && CharStore.GetGold(store.FindCharacter(role.Id)!)==CharStore.GetGold(handedIn),
             "repeated Wisdom hand-in cannot award gold twice");
+
+        void Scene(uint dungeon,uint map,int index)
+        {
+            s.Phase="Dungeon";s.DungeonId=dungeon;s.MapId=map;s.Room=index;
+            s.Op31Sent=false;s.SettlementStarted=false;s.SettlementPublished=false;
+            s.KilledByMap.Clear();s.RoomKills.Clear();s.LoadedRooms.Clear();s.PendingRoom=null;
+            s.DungeonEnteredAt=DateTimeOffset.UtcNow;
+        }
+        var route12139=SirocoQuestChain.Layouts.Value.Single(r=>r.Quest==12139);
+        int origin=Array.FindIndex(route12139.Rooms,r=>r.Id==100000489);
+        Scene(route12139.Dungeon,100000489,origin);
+        using(var peerStream=new MemoryStream())
+        {
+            var peer=new GameSession{Stream=peerStream,Authed=true,Account="peer",Phase="Dungeon",
+                Selected=new CharRow(62000,"peer",0,"peer",100,0,"{}"),DungeonId=s.DungeonId,MapId=s.MapId,Room=origin};
+            var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(game)!;
+            online[62000]=peer;
+            s.PartyId=peer.PartyId=42;
+            s.OrdinaryRun=peer.OrdinaryRun=new OrdinaryPartyRun(42,[s,peer],DateTimeOffset.UtcNow);
+            s.SirocoChainQuest=peer.SirocoChainQuest=12139;
+            s.ActiveDungeonRoute=peer.ActiveDungeonRoute=route12139;
+            layer[0]=4;layer[1]=1;
+            peer.PlayerDead=true;
+            await Send(45,layer);
+            check(!Ack(45) && s.MapId==100000489 && peer.MapId==s.MapId,"a blocked member prevents a split scene");
+            peer.PlayerDead=false;
+            async Task<bool> PeerSaw(uint map,byte transition)
+            {
+                peerStream.Position=0;
+                while(peerStream.Position<peerStream.Length)
+                {
+                    var frame=await Wire.ReadServerFrameAsync(peerStream,CancellationToken.None);
+                    if(frame[0]==0 && BitConverter.ToUInt16(frame,1)==29 && frame[18]==transition &&
+                       BitConverter.ToUInt32(frame,30)==map)return true;
+                }
+                return false;
+            }
+            peerStream.SetLength(0);
+            await Send(45,layer);
+            check(Changed(100000446,1) && peer.MapId==s.MapId && await PeerSaw(s.MapId,1),
+                "both members receive 12139 cinematic N29 rather than just a leader replay ACK");
+            peerStream.SetLength(0);s.Phase=peer.Phase="Dungeon";layer[10]=0;
+            await Send(45,layer);
+            check(Changed(100000489,2) && peer.MapId==s.MapId && await PeerSaw(s.MapId,2),
+                "both members return to the original 12139 tile on TO ORIGIN");
+            online.TryRemove(62000,out _);
+            s.PartyId=0;s.OrdinaryRun=null;s.ActiveDungeonRoute=null!;s.SirocoChainQuest=0;
+            layer[1]=0;layer[10]=1;
+        }
+        Scene(AwakeningTrial.Dungeon,AwakeningTrial.Battle,1);
+        Seed(root=>{root["grow_type"]=33;root["completed_quests"]=JsonNode.Parse("[6420,6421]");root["accepted_quests"]=JsonNode.Parse("[6422]");});
+        s.AcceptedQuests=[6422u];layer[0]=1;
+        await Send(45,layer);
+        await Send(39,Kill(403));await Send(39,Kill(404));await Send(39,Kill(404));
+        check(s.MapId==AwakeningTrial.Battle && s.PendingStoryLayerSource==s.MapId,
+            "trial requires three distinct opponents before the queued layer");
+        await Send(39,Kill(405));
+        check(Changed(AwakeningTrial.Layer,1) && s.PendingStoryLayerSource==0 && !s.SettlementStarted,
+            "trial 6422 loads the cinematic once without settling on the last APC");
+
+        Scene(400000186,400000709,8);
+        s.AcceptedQuests=[8720u];layer[0]=6;layer[1]=1;
+        await Send(45,layer);
+        check(Changed(400000708,1),"Miang prologue 8720 can enter its same-cell boss scene");
+
+        Seed(root=>{root["blade_song"]=new JsonObject();root["completed_quests"]=JsonNode.Parse("[12455]");root["accepted_quests"]=JsonNode.Parse("[12456]");});
+        s.AcceptedQuests=[12456u];
+        foreach(var link in new[]{(x:(byte)0,map:100003181u,target:100003177u,count:6),(x:(byte)2,map:100003182u,target:100003179u,count:7)})
+        {
+            Scene(100002463,link.map,link.x);layer[0]=link.x;layer[1]=0;layer[10]=1;
+            await Send(45,layer);
+            check(Changed(link.target,1) && Frames().Single(f=>f.Op==29 && f.Class==0).Body[18]==link.count,
+                $"Blade 12456 loads the actual battle layer at {link.x},0");
+            await Send(37,[]);layer[10]=0;await Send(45,layer);
+            check(Changed(link.map,2),"explicit Blade return is not another paid room");
+        }
+        Scene(100002465,100003192,4);layer[0]=2;layer[1]=2;layer[10]=1;
+        await Send(45,layer);
+        check(!Ack(45) && s.MapId==100003192,"reject a Blade layer from the wrong quest");
+        Seed(root=>{root["completed_quests"]=JsonNode.Parse("[12457]");root["accepted_quests"]=JsonNode.Parse("[12458]");});
+        s.AcceptedQuests=[12458u];
+        await Send(45,layer);
+        check(Changed(100003215,1) && !CharStore.WisdomReady(s.Selected!,12458),"Blade 12458 waits for the terminal cinematic");
+        await Send(37,[]);await Send(39,Kill(402));
+        check(s.SettlementStarted && CharStore.WisdomReady(store.FindCharacter(role.Id)!,12458),
+            "Blade terminal actor persists 12458 readiness after load");
+
+        Scene(100002469,100003214,3);layer[0]=3;layer[1]=0;
+        await Send(45,layer);
+        check(!Ack(45) && s.MapId==100003214,"prison cinematic requires the initial combat trigger");
+        s.KilledByMap[s.MapId]=[403,404,405,406];
+        await Send(45,layer);
+        check(Changed(100003216,1),"prison layer can load during battle without granting a quest");
+        await Send(37,[]);await Send(39,Kill(405));
+        check(s.SettlementStarted && !CharStore.WisdomReady(s.Selected!,12479),"prison ends on the terminal dummy without a fabricated quest");
 
         var reopened=new CharStore(cfg,log,output);
         check(reopened.FindCharacter(role.Id)!.Name==newName && reopened.FindCharacter(role.Id)!.StateJson==store.FindCharacter(role.Id)!.StateJson,"rename, rewards and receipts survive a fresh MySQL snapshot load");

@@ -4,8 +4,47 @@ using System.Text.Json.Nodes;
 
 internal static class PlayerReportCases
 {
+    private static void StoryLayers(Action<bool,string> check)
+    {
+        int links=0, routes=0, shared=0;
+        foreach(var route in SirocoQuestChain.Layouts.Value.Where(l=>l.Quest!=0 && l.Rooms.Any(r=>r.Layer)))
+        {
+            routes++;
+            foreach(var tile in route.Rooms.GroupBy(r=>(r.X,r.Y)).Where(g=>g.Any(r=>r.Layer)))
+            {
+                var surface=tile.Single(r=>!r.Layer);
+                var here=surface;
+                var move=new byte[64];move[0]=surface.X;move[1]=surface.Y;move[10]=1;
+                GameSession Member()=>new(){Phase="Dungeon",DungeonId=route.Dungeon,MapId=here.Id,
+                    Room=Array.IndexOf(route.Rooms,here),SirocoChainQuest=route.Quest,ActiveDungeonRoute=route};
+                foreach(var dest in tile.Where(r=>r.Layer).Append(surface))
+                {
+                    var leader=Member();var other=Member();
+                    if(GameServer.StoryLayerTarget(leader,move)!=dest || !StoryRouteDoors.CanMove(leader,route,dest))
+                        throw new InvalidOperationException($"story layer {route.Quest}/{route.Dungeon}: {here.Id}->{dest.Id}");
+                    if(dest.Layer)links++;
+                    if(GameServer.CanShareStoryLayer(leader,[leader,other],move,dest))
+                    {
+                        shared++;
+                        other.PlayerDead=true;
+                        if(GameServer.CanShareStoryLayer(leader,[leader,other],move,dest) ||
+                           GameServer.CanShareStoryLayer(other,[leader,other],move,dest))
+                            throw new InvalidOperationException("dead member or non-leader changed the party layer");
+                    }
+                    move[10]=0;
+                    if(GameServer.StoryLayerTarget(leader,move)!=(here.Layer?surface:null))
+                        throw new InvalidOperationException("explicit origin and surface replay must differ");
+                    move[10]=1;
+                    here=dest;
+                }
+            }
+        }
+        check(routes>=144 && links>=237 && shared>=237,$"story routes={routes} layered rooms={links} shared transitions={shared}");
+    }
+
     internal static void Rules(Action<bool,string> check)
     {
+        StoryLayers(check);
         var row=new CharRow(1,"test",0,"test",100,0,"{}");
         var equipped=row with {StateJson="""
             {"equipment":[[11,101010950]],"equipment_craft":{"65547":{"Item":101010950,"Type":3,"Upgrade":12}},"durability":{"65547":45}}

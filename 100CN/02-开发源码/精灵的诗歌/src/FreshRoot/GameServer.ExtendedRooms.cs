@@ -48,18 +48,29 @@ public sealed partial class GameServer {
      s.Room==1 && s.MapId is 100000487 or 100000488 &&
      body.Length is 64 or 100 && body[0]==1 && body[1]==0 && body[10]==1;
 
+ private bool CanSwitchStormLayer(GameSession s) =>
+     CurrentPlayer(s) && s.Phase=="Dungeon" && s.DungeonId==100000196 && s.Room==1 &&
+     s.SpecialRunKind==0 && s.ActiveDungeonRoute==null && s.MapId is 100000487 or 100000488 &&
+     !s.PlayerDead && !s.SettlementStarted && !s.SettlementPublished && s.AcceptedQuests.Contains(12171u);
+
+ private Task SwitchStormLayerAsync(Stream stream,GameSession s) => s.MapId==100000487
+     ? SendExtendedRoomAsync(stream,s,100000488,1,1)
+     : SendExtendedRoomAsync(stream,s,100000487,1,2);
+
  private async Task<bool> HandleExtendedQuestMoveAsync(Stream stream,GameSession s,byte[] body){
   if(s.DungeonId is not (100000196u or 100000163u or 100000164u or 100000165u or MiangPrologue))return false;
   if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||body.Length is not (64 or 100)||body[10]>1)return true;
   byte x=body[0],y=body[1],transition=0;uint target;int index;
   if(body[10]==1){
    if(s.DungeonId==100000196u){
-    if(!StormEpisodeLayerMove(s,body) || s.PlayerDead || s.SettlementStarted || !StoryRoomCleared(s,s.MapId)){
+    if(!StormEpisodeLayerMove(s,body) || !CanSwitchStormLayer(s)){
      await SendAsync(stream,s,1,45,Packets.Fail(20),"storm-episode-layer-denied45");
      return true;
     }
-    (target,transition)=s.MapId==100000487u ? (100000488u,(byte)1) : (100000487u,(byte)2);
-    index=1;
+    // C45 can precede the final C39 on either side of the same tile.
+    if(!StoryRoomCleared(s,s.MapId))s.PendingStoryLayerSource=s.MapId;
+    else await SwitchStormLayerAsync(stream,s);
+    return true;
    }else{
    if(s.DungeonId!=MiangPrologue||x!=6||y!=1)return true;
    if(s.MapId==MiangPrologueScene){target=MiangPrologueBoss;transition=1;}else if(s.MapId==MiangPrologueBoss){target=MiangPrologueScene;transition=2;}else return true;index=8;}
@@ -74,9 +85,14 @@ public sealed partial class GameServer {
       await SendAsync(stream,s,1,45,Packets.Fail(20),"miang-story-door45");
       return true;
   }
+  await SendExtendedRoomAsync(stream,s,target,index,transition);
+  return true;
+ }
+ private async Task SendExtendedRoomAsync(Stream stream,GameSession s,uint target,int index,byte transition){
+  s.PendingStoryLayerSource=0;
   s.MapId=target;s.Room=index;s.RoomKills.Clear();s.Phase="DungeonSelect";s.KilledByMap.TryGetValue(target,out var killed);
   var packet=Packets.StartMap(target,523124044u,killed);packet[2]=transition;
   await SendAsync(stream,s,1,45,new byte[]{1},"extended-move45");await SendAsync(stream,s,0,29,RoomVisitPacket(s,packet),"extended-map29");
-  _log.Write($"DIAG extended-room char={s.Selected.Id} dungeon={s.DungeonId} map={target} transition={transition}");return true;
+  _log.Write($"DIAG extended-room char={s.Selected.Id} dungeon={s.DungeonId} map={target} transition={transition}");
  }
 }

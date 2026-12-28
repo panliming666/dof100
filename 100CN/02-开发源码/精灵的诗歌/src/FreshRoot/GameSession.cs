@@ -248,6 +248,7 @@ public sealed class GameSession
     internal readonly Dictionary<(byte X, byte Y), uint> LoadedRooms = new();
     internal (byte X, byte Y, uint Map)? PendingRoom;
     internal bool PendingWisdomLayer;
+    internal uint PendingStoryLayerSource;
     internal RoomLoadTiming? RoomLoad;
 
 	// DIAG fix-cleared-room: actor IDs killed per MapId in this dungeon run.
