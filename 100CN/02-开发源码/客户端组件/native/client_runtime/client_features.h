@@ -1,5 +1,6 @@
 #pragma once
 #include <imm.h>
+#include "shop_footer.h"
 #include <vector>
 #include <utility>
 #include <algorithm>
@@ -11,6 +12,7 @@
 namespace ClientFeatures {
 static BYTE* base=nullptr;
 static wchar_t file[MAX_PATH]{};
+static volatile LONG shopFooter=1,blockedShopClicks=0;
 static volatile LONG ime=1,duel=1,shortcuts=1,hud=1,rapid=0;
 static bool imeProfile=false,duelProfile=false,changedInterval=false,composing=false;
 static HWND attached=nullptr;
@@ -90,6 +92,10 @@ static void Prepare(HWND window,UINT message)
 }
 static LRESULT CALLBACK WindowProc(HWND h,UINT m,WPARAM w,LPARAM l)
 {
+    if(shopFooter && ShopFooter::Consume(h,m,l)){
+        if(m!=WM_LBUTTONUP)InterlockedIncrement(&blockedShopClicks);
+        return 0;
+    }
     if(!ime||!imeProfile)return CallWindowProcW(previous,h,m,w,l);
     if(m==WM_IME_STARTCOMPOSITION){Prepare(h,m);composing=true;}
     if(m==WM_KEYDOWN&&w==VK_RETURN&&!composing)CallWindowProcW(previous,h,WM_IME_NOTIFY,IMN_CLOSECANDIDATE,0);
@@ -114,6 +120,7 @@ static void Tick(HWND window)
 {
     if(!base)return;ULONGLONG now=GetTickCount64();
     if(now>=reloadAt){
+        shopFooter=GetPrivateProfileIntW(L"Features",L"ShopFooter",1,file)!=0;
         reloadAt=now+1000;ime=GetPrivateProfileIntW(L"Features",L"Ime",1,file)!=0;duel=GetPrivateProfileIntW(L"Features",L"Duel",1,file)!=0;
         shortcuts=GetPrivateProfileIntW(L"Features",L"Shortcuts",1,file)!=0;hud=GetPrivateProfileIntW(L"Features",L"Hud",1,file)!=0;
         rapid=GetPrivateProfileIntW(L"Features",L"Rapid",0,file)!=0;repeatKey=GetPrivateProfileIntW(L"Features",L"RapidKey",'X',file);Signatures();
@@ -121,7 +128,9 @@ static void Tick(HWND window)
     if(duelProfile){auto interval=reinterpret_cast<volatile LONG*>(base+0xA0CBEA8);
         if(duel){if(InterlockedCompareExchange(interval,16,60)==60)changedInterval=true;}
         else if(changedInterval){InterlockedCompareExchange(interval,60,16);changedInterval=false;}}
-    if(ime&&imeProfile&&!attached&&window){DWORD pid=0;GetWindowThreadProcessId(window,&pid);
+    // Shop clicks use only this window's Win32 client coordinates. IME
+    // operations still require their own supported input profile below.
+    if((shopFooter || (ime&&imeProfile))&&!attached&&window){DWORD pid=0;GetWindowThreadProcessId(window,&pid);
         if(pid==GetCurrentProcessId()){SetLastError(0);previous=reinterpret_cast<WNDPROC>(GetWindowLongPtrW(window,GWLP_WNDPROC));auto old=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(window,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(WindowProc)));
             if(old){previous=old;attached=window;}}}
 }

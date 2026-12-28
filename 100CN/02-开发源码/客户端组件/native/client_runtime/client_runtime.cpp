@@ -999,6 +999,13 @@ static DWORD WINAPI HeartbeatThread(LPVOID)
         ModulesTick();
         {
             HWND window=GameWindow();ClientFeatures::Tick(window);
+            static bool reportedShop=false;
+            if(!reportedShop && ClientFeatures::attached && ClientFeatures::shopFooter){
+                LogRaw("[shop] footer filter ready");
+                reportedShop=true;
+            }
+            LONG ignored=InterlockedExchange(&ClientFeatures::blockedShopClicks,0);
+            if(ignored)LogFmt("[shop] ignored unavailable footer clicks=%ld",ignored);
             bool ready=window&&GetForegroundWindow()==window&&IsWindowEnabled(window)&&!IsIconic(window);
             ClientFeatures::Repeat(window,ready);
         }

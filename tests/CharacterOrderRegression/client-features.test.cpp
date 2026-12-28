@@ -7,6 +7,25 @@
 
 int main()
 {
+    // Reference samples from the 2160x1350 CN100 shop and the town HUD.
+    ShopFooter::Layout full{2160,1350}, wide{1920,1080};
+    assert(full.Button(1620,1255) && full.Button(1810,1255));
+    assert(!full.Button(1728,1255) && !full.Button(1480,1255) && !full.Button(1630,1175));
+    assert(wide.Button(1400,1000) && wide.Button(1540,1020) && !wide.Button(1300,1000));
+    assert(ShopFooter::Shop([](int x,int) {
+        switch(x) {
+            case 622:return RGB(15,33,44);
+            case 555:return RGB(7,15,19);
+            case 862:return RGB(197,132,16);
+            case 864:return RGB(139,89,14);
+            case 949:return RGB(135,85,14);
+            case 973:return RGB(205,83,31);
+            default:return RGB(176,12,23);
+        }
+    }));
+    assert(!ShopFooter::Shop([](int,int){return CLR_INVALID;}));
+    assert(!ShopFooter::Shop([](int,int){return RGB(49,79,27);}));
+    std::puts("PASS client shop footer: both buttons, adjacent controls, unreadable surface, town and widescreen");
     auto image=static_cast<BYTE*>(VirtualAlloc(nullptr,0xB945000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));assert(image);
     ClientFeatures::Start(image);
     *reinterpret_cast<LONG*>(image+0xA0CBEA8)=60;

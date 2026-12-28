@@ -118,6 +118,23 @@ internal static class UniqueAvatarRules
     internal static uint Product(int season,int job,int part,bool clone) =>
         season is 1 or 2 && job is >=0 and <16 && part is >=0 and <8
             ? Products[((season-1)*8+part)*32+job*2+(clone?1:0)] : 0;
+    // Both seasons share clone models. Keep all jobs associated with each belt,
+    // including dark knight and creator, without admitting ordinary belts.
+    private static readonly Dictionary<long,int> BeltJobs=BuildBeltJobs();
+    private static Dictionary<long,int> BuildBeltJobs()
+    {
+        var jobs=new Dictionary<long,int>();
+        for(int season=1;season<=2;season++)
+            for(int job=0;job<16;job++)
+                foreach(bool clone in new[]{false,true})
+                {
+                    long item=Product(season,job,7,clone);
+                    if(item>0)jobs[item]=jobs.GetValueOrDefault(item) | (1<<job);
+                }
+        return jobs;
+    }
+    internal static int BeltJobMask(long item)=>BeltJobs.GetValueOrDefault(item);
+
     internal static (uint Item,int Count) Reward(int mode)
     {
         int roll=RandomNumberGenerator.GetInt32(10000);

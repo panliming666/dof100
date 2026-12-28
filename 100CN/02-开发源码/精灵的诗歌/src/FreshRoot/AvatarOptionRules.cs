@@ -52,6 +52,13 @@ public static class AvatarOptionRules {
      Rules.Value.TryGetValue(item,out var rule) && rule.Options.Length!=0;
  // 保留原生旧衣未选择时的 0。新礼盒按调整箱里的同版技能、属性与职业核发。
  private static bool ExtraOption(long item,out Rule rule){
+  // CN100: all 42 regular/clone artifact belts expose eight options.
+  // The normal belt recipe ends at 5 and cannot validate these products.
+  int beltJobs=UniqueAvatarRules.BeltJobMask(item);
+  if(beltJobs!=0){
+   rule=new Rule(Jobs.Where((_,job)=>(beltJobs&(1<<job))!=0).ToArray(),[0,1,2,3,4,5,6,7]);
+   return true;
+  }
   if(GiftCatalog.CollectionGrade(item)==2){
    // 本版 SAO、ALO 四十件全身外观均穿在皮肤栏。仅两种防御可选，无上衣技能。
    string[] jobsForSkin=item switch {
