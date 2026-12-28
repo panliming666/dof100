@@ -5646,6 +5646,7 @@ public sealed partial class GameServer
             // same-cell replay check, which would otherwise swallow C45.
             if(await HandleAwakeningTrialMoveAsync(stream,s,body))break;
             if(StormEpisodeLayerMove(s,body) && await HandleExtendedQuestMoveAsync(stream,s,body))break;
+            if(WisdomEpisodeLayerMove(s,body) && await HandleWisdomMoveAsync(stream,s,body))break;
             if(s.ActiveDungeonRoute==null && body.Length>=2 && OrdinaryPartySelection(s,s.DungeonId))
             {
                 var target=OrdinaryRoomAt(s,body[0],body[1]);
