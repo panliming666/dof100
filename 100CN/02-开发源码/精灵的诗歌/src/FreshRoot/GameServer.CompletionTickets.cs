@@ -29,18 +29,22 @@ public sealed partial class GameServer {
    }
   }
  }
- private async Task ProjectCompletionTicketsAsync(Stream stream,GameSession s,IReadOnlyList<uint> completedEvents) {
-  await SendQuestCharacterStateAsync(stream,s);
+ private async Task<uint> SendAwakeningTerminalAsync(Stream stream,GameSession s) {
   // Native ACK34 kind2 activates awakening state in the player's skill UI.
   // Mode0 only refreshing the actor and a generic completion ACK are insufficient.
   int stage=CharStore.GetGrowType(s.Selected)>>4;
   var awakening=AwakeningProfiles.Get(s.Selected.Job,CharStore.GetGrowType(s.Selected)&15,stage);
   uint terminal=AwakeningProfiles.CompletedTerminal(s.Selected,awakening);
-  if(terminal!=0&&stage is >=1 and <=2) {
+  if(terminal!=0&&stage is >=1 and <=3) {
    var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)terminal);ack.Add(0);Wire.PutU32(ack,0);
    AppendAwakeningState(ack, s, stage);
    await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-awakening-skill-state34");
   }
+  return terminal;
+ }
+ private async Task ProjectCompletionTicketsAsync(Stream stream,GameSession s,IReadOnlyList<uint> completedEvents) {
+  await SendQuestCharacterStateAsync(stream,s);
+  uint terminal=await SendAwakeningTerminalAsync(stream,s);
   foreach(uint quest in completedEvents.Distinct().Where(q=>q!=terminal && CharStore.GetCompletedQuests(s.Selected).Contains(q))) {
    var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
    await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-state-quest-clear34");

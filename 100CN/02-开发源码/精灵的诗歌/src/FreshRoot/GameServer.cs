@@ -5964,7 +5964,9 @@ public sealed partial class GameServer
                 if (recorded==null) break;
                 if (!ReferenceEquals(recorded,s.Selected)) ApplyTicketRow(s,recorded);
             }
-			if(s.DungeonId==100000151u&&!await GrantWisdomLootAsync(stream,s,Packets.WisdomRewardActor(s.MapId)))break;
+            if(s.DungeonId==CharStore.WisdomDungeon &&
+               (!await GrantWisdomLootAsync(stream,s,Packets.WisdomRewardActor(s.MapId)) ||
+                !await SettleWisdomPiecesAsync(stream,s)))break;
             await HandleAntonClearAsync(stream,s);
             OnMiangDungeonCleared(s);
             await ReviveClearedPartyAsync(s);

@@ -284,6 +284,7 @@ public sealed partial class CharStore
             // grants only the ranks unlocked by the subsequent level-up.
             GrantGrowthSkills(root,row.Job,GetGrowType(row),row.Level,(byte)grow,row.Level);
             root["grow_type"] = grow;
+            SyncThirdAwakening(row,root,row.Job,(byte)grow);
         }
 
         state = root.ToJsonString();

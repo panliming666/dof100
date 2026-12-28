@@ -104,6 +104,7 @@ public sealed partial class CharStore
         if (root==null) return null;
         root["grow_type"]=target;
         WriteSkills(root,skills,0);
+        SyncThirdAwakening(row,root,row.Job,target);
         // SkillSwitchCN.ActiveSwitch hides a registration that the new
         // profession cannot use. Never delete or rewrite the player's gear.
         if (WriteReceivedItems(row,root.ToJsonString(),bag) is not {} state) return null;
@@ -165,6 +166,7 @@ public sealed partial class GameServer
         ApplyTicketRow(s,changed);
         await SendQuestInventoryChangesAsync(stream,s,before,changed);
         await SendQuestCharacterStateAsync(stream,s);
+        if ((CharStore.GetGrowType(changed)>>4)==3) await SendAwakeningTerminalAsync(stream,s);
         await SendAsync(stream,s,1,494,Packets.Ack(),"career-book-changed494");
         await SendSwitchInventoryAsync(stream,s,"career-book-buffs1361");
         await SendAsync(stream,s,0,21,Packets.QuestList(changed.Level,QuestCatalog.Available(changed,Activities)),"career-book-quests21");

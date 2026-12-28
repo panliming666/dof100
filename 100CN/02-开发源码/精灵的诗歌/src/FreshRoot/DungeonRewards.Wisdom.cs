@@ -116,6 +116,20 @@ public static partial class DungeonRewards
         return new WisdomPlan(rainbow ? (byte)6 : epicHit ? (byte)3 : (byte)0, pillar, rewards);
     }
 
+    // Normal Lv100 epics only. The tradable products and mythics do not
+    // belong to the craftable piece reward. The draw is independent of gear.
+    private static readonly Lazy<uint[]> CatalogPieces = new(() => WisdomPools.Value["2"]
+        .Select(row=>EpicPieceCN.Material(row.Id)).Where(id=>id!=0).Distinct().ToArray());
+
+    internal static uint WisdomPiece() => CatalogPieces.Value[Random.Shared.Next(CatalogPieces.Value.Length)];
+
+    internal static int WisdomPieceCount(byte difficulty) => difficulty switch
+    {
+        0 => 1,
+        1 => 2,
+        _ => 0
+    };
+
     public static long RollWisdomEquipment(bool mythic)
     {
         // 100CN helldropepicitemtable.etc, area 78. Group 1 is the

@@ -2,7 +2,20 @@ using System;using System.IO;using System.Linq;using System.Collections.Generic;
 namespace FreshRoot;
 public static class StormMaterials {
  public static bool IsAioliteEnemy(uint map,uint code)=>map==100000092&&code is 5000 or 50001||map==100000097&&code==56134;
- public static List<(long Item,long Count)> Roll(uint dungeon,uint map,uint code,byte kind,Func<int,int> random){var rows=new List<(long,long)>();if(!StormLane.Is(dungeon))return rows;if(IsAioliteEnemy(map,code))rows.Add((10312876,1));if(kind==3&&StormLane.Find(dungeon)?.Boss==map&&random(10000)<8000)rows.Add((10312874,1));return rows;}
+ // Preserve the dedicated ore encounters. Routes without one get a
+ // single ore from their actual boss, never from a mid-route dummy.
+ private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint,bool> OreRoutes=new();
+ private static bool HasOreEncounter(uint dungeon)=>OreRoutes.GetOrAdd(dungeon,id=>
+     StormLane.Find(id).Rooms.Any(r=>Packets.BaseRoomMonsters(r.Id)
+         .Any(m=>m.Item5!=1 && IsAioliteEnemy(r.Id,m.Item2))));
+ public static List<(long Item,long Count)> Roll(uint dungeon,uint map,uint code,byte kind,Func<int,int> random){
+  var rows=new List<(long,long)>();
+  if(StormLane.Find(dungeon) is not {} route)return rows;
+  bool boss=kind==3 && route.Boss==map;
+  if(IsAioliteEnemy(map,code) || (boss && !HasOreEncounter(dungeon)))rows.Add((10312876,1));
+  if(boss && random(10000)<8000)rows.Add((10312874,1));
+  return rows;
+ }
 }
 public sealed partial class GameServer {
  private async Task<bool> SendStormMaterialsDeathAsync(Stream stream,GameSession s,ushort actor,bool modEnemy){

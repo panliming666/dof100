@@ -32,6 +32,9 @@ public static class AwakeningProfiles {
       .FirstOrDefault() ?? Array.Empty<uint>();
  }
  public static uint CompletedTerminal(CharRow row,Profile profile) {
+  // Stage three has a single terminal and no completion-ticket route.
+  if(profile?.Stage==3 && row.Level>=profile.MinLevel && profile.Quests.Contains(6423u) &&
+     CharStore.GetCompletedQuests(row).Contains(6423u))return 6423u;
   if(profile?.Routes==null)return 0;
   var completed=CharStore.GetCompletedQuests(row).ToHashSet();
   return profile.Routes.Where(r=>r.Length>0).Select(r=>r[^1]).FirstOrDefault(completed.Contains);

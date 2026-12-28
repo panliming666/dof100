@@ -77,6 +77,16 @@ internal static partial class WatcherDungeons
     internal static bool GuaranteedEpic(uint map, uint monster) =>
         map is 100003473 or 100003503 && monster == 109013262;
 
+    // Preview items come from the two DGN lists. Reuse the ordinary
+    // Wisdom material rates and keep the separate guest draw unchanged.
+    internal static IEnumerable<(long Item,int Count)> GuardianMaterials(uint dungeon,Func<int,int> draw)
+    {
+        if(!Handles(dungeon))yield break;
+        if(dungeon==CharStore.WatcherDungeon)yield return (10313459,8+draw(4));
+        if(draw(100)<20)yield return (10313659,1+draw(3));
+        if(draw(100)<1)yield return (490022671,1);
+    }
+
     internal static List<DungeonGroundDrop> GroundDrops(GameSession s, ushort actor)
     {
         var result = new List<DungeonGroundDrop>();
@@ -92,7 +102,13 @@ internal static partial class WatcherDungeons
         }
         if (GuaranteedEpic(s.MapId, code)) Add(DungeonRewards.RollWisdomEquipment(mythic: false), 1);
         // Three distinct guardian codes have the same 100% independent row.
-        if (code is 109013262 or 109013263 or 109013264) Add(CharStore.SpiritStone, 3);
+        if (code is 109013262 or 109013263 or 109013264)
+        {
+            Add(CharStore.SpiritStone, 3);
+            if (s.MapId==s.WatcherRun!.Layout.Boss)
+                foreach(var reward in GuardianMaterials(s.DungeonId,Random.Shared.Next))
+                    Add(reward.Item,reward.Count);
+        }
         if (code == 109013274)
         {
             // independent_drop.etc has five independent rows for this object.

@@ -71,6 +71,7 @@ public sealed partial class CharStore
         if(skills.Count is 0 or >255)throw new InvalidDataException("该职业没有有效技能方案。");
         root["job"]=job;root["grow_type"]=grow;
         WriteSkills(root,skills,0);
+        SyncThirdAwakening(row,root,job,grow);
         var after=row with {Job=job,StateJson=root.ToJsonString()};
         if(CareerConflict(row,after) is {} conflict)throw new InvalidDataException(conflict);
         return PanelSave(row,after.StateJson,"职业与觉醒");

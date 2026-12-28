@@ -81,5 +81,26 @@ public sealed partial class CharStore {
    byte grow=(byte)((oldGrow&15)|48);
    GrantGrowthSkills(root,expected.Job,oldGrow,expected.Level,grow,expected.Level);
    root["grow_type"]=grow;
+   SyncThirdAwakening(expected,root,expected.Job,grow);
+ }
+
+ // Direct career edits skip the scroll hand-in and the final dialogue.
+ // Write only the two skill switches in the same transaction as the stage;
+ // never award scrolls, EXP, alternate story routes or quest counters.
+ internal static bool SyncThirdAwakening(CharRow row,JsonObject root,int job,byte grow){
+   if((grow>>4)!=3 || AwakeningProfiles.Get(job,grow&15,3) is not {} profile ||
+      row.Level<profile.MinLevel || !profile.Quests.Contains(6423u))return false;
+   var current=row with{Job=job,StateJson=root.ToJsonString()};
+   var done=GetCompletedQuests(current);
+   if(done.Contains(6413u)&&done.Contains(6423u))return false;
+   if(!AwakeningSp.Enabled(current))root["sp_spent"]=AwakeningSp.Reprice(current);
+   foreach(uint id in new uint[]{6413,6423}){
+     if(!done.Contains(id))done.Add(id);
+     (root["npc_quest_ready"] as JsonObject)?.Remove(id.ToString());
+   }
+   root["completed_quests"]=System.Text.Json.JsonSerializer.SerializeToNode(done);
+   root["accepted_quests"]=System.Text.Json.JsonSerializer.SerializeToNode(
+      GetAcceptedQuests(current).Where(id=>id is not (6413 or 6423)).ToArray());
+   return true;
  }
 }

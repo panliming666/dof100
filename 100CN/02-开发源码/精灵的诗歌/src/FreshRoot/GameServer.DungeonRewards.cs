@@ -12,8 +12,20 @@ public sealed partial class GameServer {
  private async Task<bool> GrantWisdomLootAsync(Stream stream,GameSession s,uint actor){
   if(s.DungeonId!=100000151u||actor>ushort.MaxValue||Packets.WisdomPhase(s.MapId,(ushort)actor)!=8)return true;if(s.WisdomLootGranted)return true;
   if(!s.KilledByMap.TryGetValue(s.MapId,out var killed)||Packets.ClearedEnemyCount(s.MapId,killed)<Packets.RoomMonsterCount(s.MapId))return false;
-  s.WisdomLootPlan??=(s.WisdomRewardPlan??=DungeonRewards.PrepareWisdom(s.DungeonDifficulty)).Rewards;ushort scene=500;foreach(var item in s.WisdomLootPlan){uint key=(uint)(10000+scene);s.GroundDrops[key]=new(key,scene++,item.Item,item.Count,s.MapId);}s.WisdomLootGranted=true;
-  await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)actor,0,s.GroundDrops.Values.Where(d=>d.Map==s.MapId&&!d.Picked)),"wisdom-ground38");return true;
+  s.WisdomLootPlan??=(s.WisdomRewardPlan??=DungeonRewards.PrepareWisdom(s.DungeonDifficulty)).Rewards;
+  ushort scene=500;
+  var drops=new List<DungeonGroundDrop>();
+  foreach(var item in s.WisdomLootPlan){
+   while(s.GroundDrops.ContainsKey(10000u+scene))scene=checked((ushort)(scene+1));
+   uint key=10000u+scene;
+   var drop=new DungeonGroundDrop(key,scene++,item.Item,item.Count,s.MapId);
+   s.GroundDrops.Add(key,drop);
+   drops.Add(drop);
+  }
+  s.WisdomLootGranted=true;
+  await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)actor,0,drops),"wisdom-ground38");
+  _log.Write($"DIAG wisdom-drops char={s.Selected.Id} difficulty={s.DungeonDifficulty} map={s.MapId} rewards=[{string.Join(",",s.WisdomLootPlan)}]");
+  return true;
  }
  private async Task<bool> HandleDungeonPickupAsync(Stream stream,GameSession s,byte[] body){
   if ((s.Altar!=null || s.SoulTournament is {PublicMatch:true}) &&

@@ -74,6 +74,9 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,36,FatiguePacketFor(s),"gm-fatigue36");
         if (gear || quests) await SendCraftChangesAsync(stream,s,before);
         if (gear || quests) await SendQuestCharacterStateAsync(stream,s);
+        if (quests && (CharStore.GetGrowType(row)>>4)==3 &&
+            (CharStore.GetGrowType(before)!=CharStore.GetGrowType(row) || before.Job!=row.Job))
+            await SendAwakeningTerminalAsync(stream,s);
         if (quests)
         {
             await SendQuestSnapshotAsync(stream,s,row,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),

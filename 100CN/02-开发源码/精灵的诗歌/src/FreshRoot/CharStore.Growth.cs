@@ -75,6 +75,14 @@ public sealed partial class CharStore
     internal CharRow ReconcileGrowthAtSelection(CharRow row)
     {
         byte grow = GetGrowType(row);
+        // Legacy direct promotions must be normalized before building the first
+        // skill packet or repricing contracted ranks. Preserve the original CAS.
+        if ((grow>>4)==3)
+        {
+            var saved=JsonNode.Parse(row.StateJson)!.AsObject();
+            if(SyncThirdAwakening(row,saved,row.Job,grow))
+                row=CommitCharacterState(row,saved.ToJsonString())??row;
+        }
         if (!SkillBranches.HasBranch(row.Job,grow & 15)) return row;
         using var doc = JsonDocument.Parse(row.StateJson);
         var previous = StoredSkills(doc.RootElement);

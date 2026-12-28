@@ -4,6 +4,79 @@ using System.Text.Json.Nodes;
 
 internal static class PlayerReportCases
 {
+    private static void Airship(Action<bool,string> check)
+    {
+        int profiles=0;
+        var sample=new CharRow(1,"test",0,"test",100,0,"{}");
+        for(int job=0;job<16;job++)
+        for(int branch=0;branch<=5;branch++)
+        {
+            var profile=AwakeningProfiles.Get(job,branch,3);
+            if(profile==null)continue;
+            byte grow=(byte)(48+branch);
+            var row=sample with{Job=job,StateJson=CharStore.NewState(job,100,grow)};
+            var root=JsonNode.Parse(row.StateJson)!.AsObject();
+            if(CharStore.SyncThirdAwakening(row with{Level=99},root,job,grow) ||
+               CharStore.SyncThirdAwakening(row,root,job,(byte)(grow-16)) ||
+               !CharStore.SyncThirdAwakening(row,root,job,grow) ||
+               CharStore.SyncThirdAwakening(row,root,job,grow))throw new Exception($"Invalid awakening transition {job}/{branch}");
+            var after=row with{StateJson=root.ToJsonString()};
+            if(!AwakeningSp.Enabled(after)||AwakeningProfiles.CompletedTerminal(after,profile)!=6423 ||
+               CharStore.GetCompletedQuests(after).Contains(12313u))throw new Exception($"Invalid skill flags {job}/{branch}");
+            profiles++;
+        }
+        check(profiles==63,$"third awakening level, stage, skill flags and idempotency across {profiles} profiles");
+        int routes=0,ai=0,boss=0;
+        for(uint id=100000003;id<=100000150;id++)
+        {
+            var route=StormLane.Find(id);
+            if(route==null)continue;
+            routes++;
+            int stone=0,ticket=0;
+            foreach(var rm in route.Rooms)
+            foreach(var m in Packets.BaseRoomMonsters(rm.Id).Where(m=>m.Item5!=1))
+            foreach(var drop in StormMaterials.Roll(id,rm.Id,m.Item2,m.Item4,_=>0))
+                if(drop.Item==10312876)stone++;else if(drop.Item==10312874)ticket++;
+            if(stone>0)ai++;
+            if(ticket>0)boss++;
+        }
+        check(routes==144 && ai==routes && boss==routes,"all 144 Storm layouts have eligible ore and time stone kills");
+        foreach(byte diff in new byte[]{0,1})
+        {
+            var rng=new Random(1418);int hit=0,stones=0;
+            for(int i=0;i<10000;i++)
+            {
+                var plan=DungeonRewards.PrepareWisdom(diff,b=>rng.NextInt64(b));
+                if(!plan.Rewards.Any(x=>x.Item==10313459))throw new Exception("Missing wisdom crystal fragments");
+                if(plan.Rewards.Any(x=>x.Item==10312874))stones++;
+                if(plan.Rewards.Count(x=>x.Item>=100000000)>(plan.NativeType==6?1:0))hit++;
+            }
+            check(hit is >=4850 and <=5150 && stones is >=2300 and <=2700 && DungeonRewards.WisdomPieceCount(diff)==diff+1,
+                $"Wisdom {diff} epic hits {hit}/10000, stones {stones}, separate catalog pieces");
+            DungeonRewards.PrepareWisdom(diff,b=>b-1,true,2);
+        }
+        check(!WatcherDungeons.GuardianMaterials(12176,_=>0).Any() && DungeonRewards.WisdomPieceCount(2)==0,
+            "exclude unrelated maps and unsupported difficulties");
+        foreach(var group in WatcherDungeons.Routes.GroupBy(r=>r.Layout.Dungeon))
+        {
+            var best=WatcherDungeons.GuardianMaterials(group.Key,_=>0).ToArray();
+            check(best.Any(x=>x.Item==490022671)&&best.Any(x=>x.Item==10313659)&&
+                best.Any(x=>x.Item==10313459)==(group.Key==CharStore.WatcherDungeon) &&
+                WatcherDungeons.GuardianMaterials(group.Key,n=>n-1).All(x=>x.Item==10313459&&x.Count==11),
+                $"guardian hit and miss boundaries for {group.Key}");
+            foreach(var path in group)
+            {
+                var l=path.Layout;
+                var run=new WatcherDungeons.Run(1,Guid.NewGuid(),l);
+                var state=System.Text.Json.JsonSerializer.Serialize(new{watcher_visit=new{token=run.Token.ToString("N"),dungeon=l.Dungeon,maze=l.Maze}});
+                var s=new GameSession{Account="test",Selected=sample with {StateJson=state},DungeonId=l.Dungeon,MapId=l.Boss,ActiveDungeonRoute=l,WatcherRun=run};
+                var drops=Packets.BaseRoomMonsters(l.Boss).SelectMany(m=>WatcherDungeons.GroundDrops(s,m.Item1)).ToList();
+                if(!drops.Any(d=>d.Item==490020105) || drops.Any(d=>d.Item==10313459)!=(group.Key==CharStore.WatcherDungeon))
+                    throw new Exception($"Guardian reward {l.Dungeon}/{l.Maze}");
+            }
+        }
+    }
+
     private static void StoryLayers(Action<bool,string> check)
     {
         int links=0, routes=0, shared=0;
@@ -44,6 +117,7 @@ internal static class PlayerReportCases
 
     internal static void Rules(Action<bool,string> check)
     {
+        Airship(check);
         StoryLayers(check);
         var row=new CharRow(1,"test",0,"test",100,0,"{}");
         var equipped=row with {StateJson="""

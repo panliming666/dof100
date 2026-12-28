@@ -473,7 +473,61 @@ internal static class ServiceRepairCases
         await Send(37,[]);await Send(39,Kill(405));
         check(s.SettlementStarted && !CharStore.WisdomReady(s.Selected!,12479),"prison ends on the terminal dummy without a fabricated quest");
 
+        foreach(var spec in new[]{
+            ("PanelCareersWrite",JsonSerializer.SerializeToElement(new{action="set",job=0,branch=3,stage=3}),1),
+            ("PanelProfileWrite",JsonSerializer.SerializeToElement(new{action="career",value=51}),2)})
+        {
+            var candidate=store.CreateCharacter(account,"Neo"+spec.Item3+suffix,0,spec.Item3+2)!;
+            candidate=store.SetLevel(account,candidate.Id,100)!;
+            typeof(CharStore).GetMethod(spec.Item1,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(store,[candidate,spec.Item2]);
+            var promoted=store.FindCharacter(candidate.Id)!;
+            check(CharStore.GetGrowType(promoted)==51 && AwakeningSp.Enabled(promoted) &&
+                CharStore.GetCompletedQuests(promoted).Contains(6423u) && !CharStore.GetCompletedQuests(promoted).Contains(12313u) &&
+                CharStore.GetSpSpent(promoted)==0 && CharStore.GetSkills(promoted).ContainsKey(340),
+                spec.Item1+" commits third awakening skills and flags before first login");
+        }
+        s.Phase="Town";s.DungeonId=0;s.MapId=0;s.SettlementStarted=false;s.TicketProjectionCharacter=0;
+        int price=SkillCatalog.Cost(SkillBranches.Get(0,90,51)!,2);
+        Seed(root=>{
+            root["grow_type"]=51;root["skills"]=JsonNode.Parse("[[90,2,5]]");root["sp_spent"]=price;
+            root["completed_quests"]=JsonNode.Parse("[3370]");root["accepted_quests"]=new JsonArray();
+        });
+        var migrated=store.ReconcileGrowthAtSelection(s.Selected!);
+        var twice=store.ReconcileGrowthAtSelection(migrated);
+        check(CharStore.GetSpSpent(twice)==price-15 && CharStore.GetSkills(twice)[90].Slot==5 &&
+              CharStore.GetCompletedQuests(twice).Contains(3370u) && twice.StateJson==migrated.StateJson,
+              "legacy promotion restores discount once and keeps the shortcut");
+        Refresh();memory.SetLength(0);
+        await Invoke("ReconcileTicketProjectionAsync",memory,s,(ushort)1715);
+        check(Frames().Any(f=>f.Class==1 && f.Op==34 && BitConverter.ToUInt16(f.Body,1)==6423 &&
+              f.Body[9]==2 && f.Body[10]==3),"login sends native third awakening skill state");
+        await Send(29,[0,2,83,1,0,1,89,1,0,1,0]);
+        check(Ack(29) && CharStore.GetSkills(s.Selected!)[339].Level==1 && CharStore.GetSkills(s.Selected!)[345].Level==1,
+              "C29 learns third awakening passive and active skills");
+        static int PieceTotal(byte[] list)=>Enumerable.Range(0,BitConverter.ToInt32(list,1)).Sum(i=>BitConverter.ToInt32(list,9+i*8));
+        int initialPieces=PieceTotal(store.EpicPieceList(account));
+        s.ActiveDungeonRoute=null!;s.SirocoChainQuest=0;
+        foreach(byte difficulty in new byte[]{0,1})
+        {
+            Scene(CharStore.WisdomDungeon,100000222,1);
+            s.WisdomBossMap=s.MapId;s.DungeonDifficulty=difficulty;
+            s.WisdomLootGranted=false;s.WisdomLootPlan=null;s.WisdomRewardPlan=null;s.GroundDrops.Clear();
+            await Send(46,new byte[20]);
+            check(!Frames().Any(f=>f.Op==1140),"no catalog award before clear");
+            s.SettlementStarted=true;
+            s.KilledByMap[s.MapId]=Packets.BaseRoomMonsters(s.MapId).Select(m=>(uint)m.Item1).ToHashSet();
+            await Send(46,new byte[20]);
+            var total=initialPieces+(difficulty==0?1:3);
+            check(Frames().Any(f=>f.Op==1140 && PieceTotal(f.Body)==total) && s.SettlementPublished && s.WisdomLootGranted,
+                  $"C46 wisdom ground loot and persistent catalog balance difficulty={difficulty}");
+            s.SettlementPublished=false;
+            await Invoke("SettleWisdomPiecesAsync",memory,s);
+            check(PieceTotal(store.EpicPieceList(account))==total,"replayed clear does not duplicate catalog pieces");
+        }
+
         var reopened=new CharStore(cfg,log,output);
+        check(PieceTotal(reopened.EpicPieceList(account))==initialPieces+3 &&
+              CharStore.GetSkills(reopened.FindCharacter(role.Id)!)[345].Level==1,"catalog and third awakening survive restart");
         check(reopened.FindCharacter(role.Id)!.Name==newName && reopened.FindCharacter(role.Id)!.StateJson==store.FindCharacter(role.Id)!.StateJson,"rename, rewards and receipts survive a fresh MySQL snapshot load");
         before=store.FindCharacter(role.Id)!;
         long recipeQuote=config.Offers.Single(o=>o.Id==18).Version;
