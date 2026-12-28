@@ -2,14 +2,33 @@ using System.IO;
 using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
+ // Quest 12176 switches layers at (2,0). C45 may arrive before the final
+ // C39 for the surface battle. Keep one pending transition until that kill.
+ private static bool WisdomLayerRequest(GameSession s,byte[] body) =>
+     s.DungeonId==100000197 && body.Length is 64 or 100 &&
+     body[0]==2 && body[1]==0 && body[10]==1;
+
+ private bool CanEnterWisdomLayer(GameSession s) =>
+     CurrentPlayer(s) && s.Phase=="Dungeon" && s.SpecialRunKind==0 && s.ActiveDungeonRoute==null &&
+     s.DungeonId==100000197 && s.Room==2 && s.MapId==100000485 && !s.PlayerDead &&
+     !s.SettlementStarted && !s.SettlementPublished && s.AcceptedQuests.Contains(12176u);
+
  private async Task<bool> HandleWisdomMoveAsync(Stream stream,GameSession s,byte[] body){
   if(s.DungeonId!=100000197u)return false;
+  if(WisdomLayerRequest(s,body) && s.MapId!=100000656u){
+   if(!CanEnterWisdomLayer(s))
+    await SendAsync(stream,s,1,45,Packets.Fail(20),"wisdom-layer-denied45");
+   else if(!StoryRoomCleared(s,s.MapId))
+    s.PendingWisdomLayer=true;
+   else
+    await SendWisdomRoomAsync(stream,s,100000656,2,1);
+   return true;
+  }
   if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||!s.AcceptedQuests.Contains(12176u)||body.Length is not (64 or 100)||body[10]>1)return true;
   byte x=body[0],y=body[1],transition=0;uint target;
   if(body[10]==1){
    if(x!=2||y!=0)return true;
-   if(s.MapId==100000485u){target=100000656u;transition=1;}
-   else if(s.MapId==100000656u){target=100000485u;transition=2;}
+   if(s.MapId==100000656u){target=100000485u;transition=2;}
    else return true;
   }else{
    if(y!=0||x>2)return true;target=100000483u+x;
@@ -20,10 +39,15 @@ public sealed partial class GameServer {
       await SendAsync(stream,s,1,45,Packets.Fail(20),"wisdom-episode-door45");
       return true;
   }
+  await SendWisdomRoomAsync(stream,s,target,x,transition);
+  return true;
+ }
+ private async Task SendWisdomRoomAsync(Stream stream,GameSession s,uint target,byte x,byte transition){
+  s.PendingWisdomLayer=false;
   s.MapId=target;s.Room=x;s.RoomKills.Clear();s.Phase="DungeonSelect";
   s.KilledByMap.TryGetValue(target,out var killed);var packet=Packets.StartMap(target,523124044u,killed);packet[2]=transition;
   await SendAsync(stream,s,1,45,new byte[]{1},"wisdom-move45");
   await SendAsync(stream,s,0,29,packet,"wisdom-layer29");
-  _log.Write($"DIAG wisdom-room char={s.Selected.Id} map={target} transition={transition}");return true;
+  _log.Write($"DIAG wisdom-room char={s.Selected.Id} map={target} transition={transition}");
  }
 }

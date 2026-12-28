@@ -4947,6 +4947,7 @@ public sealed partial class GameServer
             if (gatheringEntry!=null) s.FreeCardClaimed=true;
             s.FreeCardIndex=s.PaidCardIndex=-1;s.CardRound=null;
             ClearPreviousCards(s);
+            s.PendingWisdomLayer=false;
 			s.DungeonEnteredAt = ordinaryPrepaid ? _ordinaryEntry.Value.Run.Entered : DateTimeOffset.UtcNow;
             StartStormWeek(s,entryBefore);
             expeditionEntry?.Begin();
@@ -5547,6 +5548,14 @@ public sealed partial class GameServer
 			// DIAG fix-boss-clear: boss room fully cleared -> noti 31 opens the
 			// dungeon-clear (settlement) screen. S100 sends ENABLE_CLEAR_DUNGEON
 			// (noti 31, 1-byte body) when RoomCleared && BossRoom.
+            // Finish processing the surface actor before loading the cinematic.
+            // Both maps use actor 402; never settle the new map with this death.
+            if(s.PendingWisdomLayer && s.DungeonId==100000197 && s.MapId==100000485 &&
+                sid==402 && CanEnterWisdomLayer(s) && StoryRoomCleared(s,s.MapId))
+            {
+                await SendWisdomRoomAsync(stream,s,100000656,2,1);
+                break;
+            }
             var storyLayout = s.ActiveDungeonRoute?.Dungeon==s.DungeonId ? s.ActiveDungeonRoute : null;
             if (storyLayout is { Quest: > 0 }) await RecordStoryRoomAsync(stream,s,storyLayout);
 			if (!s.SettlementStarted && s.DungeonId != 7115 && (s.MiangRun!=null
@@ -5645,6 +5654,7 @@ public sealed partial class GameServer
             // coordinate. Its own battle gate must run before the ordinary
             // same-cell replay check, which would otherwise swallow C45.
             if(await HandleAwakeningTrialMoveAsync(stream,s,body))break;
+            if(WisdomLayerRequest(s,body) && await HandleWisdomMoveAsync(stream,s,body))break;
             if(StormEpisodeLayerMove(s,body) && await HandleExtendedQuestMoveAsync(stream,s,body))break;
             if(s.ActiveDungeonRoute==null && body.Length>=2 && OrdinaryPartySelection(s,s.DungeonId))
             {

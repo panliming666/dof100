@@ -195,7 +195,14 @@ public sealed partial class GameServer
                 if(op!=39)await SendAsync(stream,s,1,op,Packets.Fail(20),"ordinary-party-scene-denied");
                 return true;
             }
-            if(op==45)
+            if(op==45 && WisdomLayerRequest(s,body) && s.MapId==100000485)
+            {
+                // The leader may request the cinematic just before the shared kill.
+                if(people[0]!=s || people.Any(p=>!CanEnterWisdomLayer(p) ||
+                    StoryRoomCleared(p,p.MapId)!=StoryRoomCleared(s,s.MapId)))
+                {await SendAsync(stream,s,1,45,Packets.Fail(20),"wisdom-party-layer-denied45");return true;}
+            }
+            else if(op==45)
             {
                 var target=OrdinaryRoomAt(s,body[0],body[1]);
                 bool layer=StormEpisodeLayerMove(s,body);

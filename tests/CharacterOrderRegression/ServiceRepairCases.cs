@@ -321,6 +321,53 @@ internal static class ServiceRepairCases
         await Send(45,[2,0,..new byte[98]]);
         check(Changed(100000548,0),"storm boss room is reachable via the right exit");
 
+        // Native 12176: C45 requests the story layer before C39 for actor 402.
+        // Map 100000656 has a different actor with the same room-local index.
+        s.Phase="Dungeon";s.DungeonId=100000197;s.MapId=100000485;s.Room=2;
+        s.KilledByMap.Clear();s.RoomKills.Clear();s.DungeonEnteredAt=DateTimeOffset.UtcNow;
+        layer[0]=2;
+        await Send(45,layer);
+        check(!Ack(45) && !s.PendingWisdomLayer && s.MapId==100000485,"reject unaccepted Wisdom scene");
+        Seed(root=>{root["completed_quests"]=JsonNode.Parse("[12175]");root["accepted_quests"]=JsonNode.Parse("[12176]");});
+        s.AcceptedQuests=[12176u];
+        await Send(45,[2,0,..new byte[98]]);
+        check(Ack(45) && !s.PendingWisdomLayer && Frames().All(f=>f.Op!=29),"Wisdom same-cell replay stays on surface");
+        await Send(45,layer);
+        await Send(45,layer);
+        check(s.PendingWisdomLayer && s.MapId==100000485 && Frames().All(f=>f.Op is not (29 or 45)),
+            "coalesce early layer requests without an empty success or a premature move");
+        byte[] death=new byte[88];
+        BitConverter.GetBytes(402u).CopyTo(death,0);
+        BitConverter.GetBytes((ushort)role.Id).CopyTo(death,4);
+        death[30]=1;
+        await Send(39,death);
+        check(Changed(100000656,1) && !s.PendingWisdomLayer && s.KilledByMap[100000485].Contains(402) &&
+            !s.KilledByMap.ContainsKey(100000656) && !s.SettlementStarted && !CharStore.WisdomReady(s.Selected!,12176),
+            "surface death drains the Wisdom transition once and cannot clear the cinematic");
+        await Send(39,death);
+        check(!s.SettlementStarted && !CharStore.WisdomReady(s.Selected!,12176),"late surface death during loading is ignored");
+        await Send(37,[]);
+        await Send(39,death);
+        check(s.SettlementStarted && CharStore.WisdomReady(store.FindCharacter(role.Id)!,12176) &&
+            Frames().Any(f=>f.Class==0 && f.Op==561) && Frames().Count(f=>f.Class==0 && f.Op==31)==1,
+            "loaded Wisdom terminal persists readiness and sends progress plus clear");
+        await Send(39,death);
+        check(Frames().All(f=>f.Op is not (31 or 561)),"duplicate cinematic death does not reissue clear");
+        s.SettlementStarted=false;s.Phase="Dungeon";s.MapId=100000485;s.Room=2;
+        await Send(45,layer[..64]);
+        check(Changed(100000656,1) && !s.PendingWisdomLayer,"late Wisdom C45 after surface clear switches immediately");
+
+        s.Phase="Town";s.DungeonId=0;s.MapId=0;s.Room=0;
+        byte[] handIn=[34,0,..BitConverter.GetBytes((ushort)12176),255,255];
+        await Send(34,handIn);
+        var handedIn=store.FindCharacter(role.Id)!;
+        check(Ack(34) && CharStore.GetCompletedQuests(handedIn).Contains(12176u) &&
+            !CharStore.GetAcceptedQuests(handedIn).Contains(12176u),
+            "Wisdom episode can be handed in after returning to town");
+        await Send(34,handIn);
+        check(!Ack(34) && CharStore.GetGold(store.FindCharacter(role.Id)!)==CharStore.GetGold(handedIn),
+            "repeated Wisdom hand-in cannot award gold twice");
+
         var reopened=new CharStore(cfg,log,output);
         check(reopened.FindCharacter(role.Id)!.Name==newName && reopened.FindCharacter(role.Id)!.StateJson==store.FindCharacter(role.Id)!.StateJson,"rename, rewards and receipts survive a fresh MySQL snapshot load");
         before=store.FindCharacter(role.Id)!;

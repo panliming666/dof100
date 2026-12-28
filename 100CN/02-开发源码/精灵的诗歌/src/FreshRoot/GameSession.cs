@@ -247,6 +247,7 @@ public sealed class GameSession
     // Only a completed load (C37) establishes a room that the client can reuse.
     internal readonly Dictionary<(byte X, byte Y), uint> LoadedRooms = new();
     internal (byte X, byte Y, uint Map)? PendingRoom;
+    internal bool PendingWisdomLayer;
     internal RoomLoadTiming? RoomLoad;
 
 	// DIAG fix-cleared-room: actor IDs killed per MapId in this dungeon run.
