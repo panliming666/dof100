@@ -22,6 +22,17 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,483,updated!=null?new byte[]{1,body[0],body[1]}:Packets.BuySkillFail(19),"skill483-reset");
         _log.Write($"DIAG skill483 reset id={s.Selected?.Id} accepted={updated!=null} request={Convert.ToHexString(body)} sp={(s.Selected==null?0:CharStore.AvailableSp(s.Selected))}");
     }
+    // Presets can straddle a class floor or the current contract cap.
+    // Only reduce the requested delta, never grant ranks or reverse direction.
+    internal static int? PlannedRank(int current,int requested,bool refund,int floor,int cap,bool batch)
+    {
+        int target=current+(refund?-requested:requested);
+        if(target>=floor && (refund || target<=cap))return target;
+        if(!batch)return null;
+        if(refund)return Math.Min(current,floor);
+        return cap>=floor && cap>current && target>=floor ? cap : current;
+    }
+
     private async Task HandleSkillTrainingAsync(Stream stream,GameSession s,byte[] body) {
         async Task Fail(string why)
         {
@@ -49,9 +60,17 @@ public sealed partial class GameServer
             var def=SkillBranches.Get(row.Job,id,grow);
             if(id==FixedSkillLevels.BasicAttack || id==awakening || ExpertJobs.IsSkill(id) ||
                 !seen.Add(id)||refund>1||n==0||def==null){await Fail("skill/direction");return;}
-            skills.TryGetValue(id,out var old);int target=old.Level+(refund==1?-n:n);
+            skills.TryGetValue(id,out var old);
             int floor=floors.TryGetValue(id,out var minimum)?minimum:0;
-            if(target<floor||target<0||(refund==0&&target>SkillCatalog.Cap(def,effectiveLevel))){await Fail("rank bounds");return;}
+            int cap=SkillCatalog.Cap(def,effectiveLevel);
+            if(PlannedRank(old.Level,n,refund==1,floor,cap,count>1) is not int target)
+            {
+                await Fail($"rank bounds skill={id} from={old.Level} refund={refund} n={n} floor={floor} cap={cap}");
+                return;
+            }
+            if(target!=old.Level+(refund==1?-n:n))
+                _log.Write($"DIAG skill29 preset skill={id} from={old.Level} refund={refund} n={n} floor={floor} cap={cap} applied={target}");
+            if(target==old.Level)continue;
             long cost=0;for(int r=Math.Min(target,old.Level)+1;r<=Math.Max(target,old.Level);r++)cost+=AwakeningSp.Cost(discount,row.Job,id,def,r);
             if(refund==1)cost=-cost;
             if(def.UsesTp)tpDelta+=checked((int)cost);else spDelta+=cost;
@@ -62,6 +81,7 @@ public sealed partial class GameServer
             else {planned[id]=(target,slot);used.Add(slot);}
             changed.Add((slot,id,target));
         }
+        if(changed.Count==0){await Fail("no applicable ranks");return;}
         foreach(var pair in planned) {
             var d=SkillBranches.Get(row.Job,pair.Key,grow);if(d==null)continue;
             // CHR branch grants can exist before their optional learned

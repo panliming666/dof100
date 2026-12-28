@@ -136,9 +136,15 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,13,Packets.WornSnapshot13(s.Selected),"equipment-pet-worn13");
         // Reconcile the native item cache through its equipment update path too.
         // Actor appearance alone does not establish the equipped inventory item.
-        var weapon=CharStore.GetEquipment(s.Selected).FirstOrDefault(e=>e.EquipSlot==11);
+        await SendWornWeaponAsync(stream,s,s.Selected);
+    }
+
+    private async System.Threading.Tasks.Task SendWornWeaponAsync(Stream stream,GameSession s,CharRow row,bool skipEmpty=false)
+    {
+        var weapon=CharStore.GetEquipment(row).FirstOrDefault(e=>e.EquipSlot==11);
+        if(skipEmpty && weapon.ItemId==0)return;
         await SendAsync(stream,s,0,14,Packets.WornUpdate14(12,11,weapon.ItemId,
-            CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected)),"weapon-worn14-reconcile");
+            CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"weapon-worn14-reconcile");
     }
     private async System.Threading.Tasks.Task SendPetQuestsAsync(Stream stream, GameSession s)
     {

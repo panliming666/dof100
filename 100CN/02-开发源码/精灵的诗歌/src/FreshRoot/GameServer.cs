@@ -203,7 +203,9 @@ public sealed partial class GameServer
 				{
 					int peerId = (session.Peer = Interlocked.Increment(ref _peerCounter));
 					session.IsLoopback = remoteOwner == null && IPAddress.IsLoopback(((IPEndPoint)client.Client.RemoteEndPoint).Address);
-            if (session.IsLoopback) client.NoDelay = true;
+                    // The gateway already disables Nagle in both directions. Match its
+                    // local leg for the short selection and town initialization replies.
+                    if (session.IsLoopback || remoteOwner!=null) client.NoDelay = true;
 					session.Account = null;
 					session.Authed = false;
                     session.LoginClient = SoloLogin.GameClient(client.Client);
@@ -257,7 +259,9 @@ public sealed partial class GameServer
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
                         await ReconcileTicketProjectionAsync(stream, session, op);
+                        long selectStart=op==4 ? Environment.TickCount64 : 0;
                         await DispatchAsync(stream, session, remote, op, body);
+                        if(op==4)_log.Write($"DIAG select4 id={session.Selected?.Id} phase={session.Phase} dispatchMs={Environment.TickCount64-selectStart}");
                         await CheckHeldSeriaDoorAsync(stream,session);
                         await PublishAltarResultAsync(stream,session,Environment.TickCount64);
                         await CheckLoginWaitAsync(stream, session);
@@ -832,18 +836,38 @@ public sealed partial class GameServer
 
 	private async Task CompleteInitialTownAppearanceAsync(Stream stream, GameSession session, ushort readiness, byte[] body)
     {
+        // Refresh only this actor after initial readiness. Avoid repeating party,
+        // guild, area and peer initialization on the first heartbeat.
+        if(session.TownLoginReadySince is long entered && readiness is 143 or 1715 &&
+            session.Selected is {} row && session.Phase=="Town" && !session.TownAvatarRefreshPending)
+        {
+            session.TownLoginReadySince=null;
+            _log.Write($"DIAG town-ready id={row.Id} op={readiness} sinceTownMs={Environment.TickCount64-entered}");
+            if(CharStore.GetWornAvatars(row).Count!=0)
+            {
+                await SendAvatarInventoryAsync(stream,session);
+                await SendAsync(stream,session,0,2,UserInfo637For(session,2),"login-avatar-summary");
+                await SendAsync(stream,session,0,2,TownUserInfo549For(session),"login-avatar-details");
+            }
+            await SendWornWeaponAsync(stream,session,row,skipEmpty:true);
+            if(SkillSwitchCN.Has(row))
+                await SendSwitchInventoryAsync(stream,session,"login-ready1361");
+            return;
+        }
         // Valid movement after a dungeon return proves the local town actor is active.
         // Keep initial-login readiness unchanged: early entry positions may precede actor creation.
         bool exitMovement = session.NeedTownAvatarResend &&
             (readiness == 35 && body.Length == 7 || readiness == 623 && body.Length == 13);
         if ((!exitMovement && readiness is not (143 or 1715)) || !session.TownAvatarRefreshPending || session.Selected == null || session.Phase != "Town") return;
+        session.TownLoginReadySince=null;
+        await SendPetsAsync(stream,session);
         // The room already exists after readiness. Refresh appearance without
         // sending area23/areausers24 again, which rebuild the local actor.
         await SendAsync(stream, session, 0, 2, UserInfo637For(session, 2), "initial-avatar-summary");
         await SendAsync(stream, session, 0, 2, TownUserInfo549For(session), "initial-avatar-details");
         await SendAvatarInventoryAsync(stream, session);
         await SendAsync(stream,session,0,1929,BitConverter.GetBytes(_store.UniqueGauge(session.Selected)),"avatar-gauge1929");
-        await SendPetsAsync(stream,session);
+        await SendSwitchInventoryAsync(stream,session,"return-ready1361");
         // Both clients discarded their dungeon actors. Replay peers after the
         // returning client is ready, even when party/town membership is unchanged.
         foreach(var peer in _online.Values.Distinct().Where(p=>p!=session&&p.Selected!=null&&p.Stream!=null&&SharesTown(session,p)))
@@ -2237,7 +2261,9 @@ public sealed partial class GameServer
         bool earlySkills=s.Selected is {} equipped && CharStore.WearsLearnedLightSword(equipped);
         if (earlySkills)
             await SendAsync(stream,s,0,19,SkillPacketFor(s),"town-skill19");
-		await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549");
+        // Establish the worn inventory (including weapon slot 12) before the actor is validated.
+        await SendPetsAsync(stream,s);
+        await SendAsync(stream, s, 0, 2, TownUserInfo549For(s), "town-userinfo549");
 		await EnsureLevel100MailAsync(s);
 		uint townGold = (((object)s.Selected != null) ? ((uint)Math.Max(0, CharStore.GetGold(s.Selected))) : 0u);
 		List<(int Slot, long ItemId, long Count)> townInv = (((object)s.Selected == null) ? new List<(int, long, long)>() : CharStore.GetInventory(s.Selected));
@@ -2248,8 +2274,6 @@ public sealed partial class GameServer
 		await SendQuickbarReconcileAsync(stream, s);
 		_log.Write($"DIAG town-item13-main id={s.Selected?.Id} count={2 + townInv.Count + ((!townInv.Any(((int Slot, long ItemId, long Count) i) => i.ItemId == 8474)) ? 1 : 0)} gold={townGold} extraSlots={townExtra} (no equip rows, equipped stays in op2)");
         await SendAvatarInventoryAsync(stream, s);
-        await SendPetsAsync(stream,s);
-		// Pet bag has already been restored above.
 		await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(31u), "town-item13-c31");
 		await InitializeAradAsync(stream, s);
 		await SendAsync(stream, s, 0, 13, MedalInventory(s.Selected), "town-item13-c38");
@@ -2297,14 +2321,15 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "town-noti120");
         await EpicMachineInfoAsync(stream,s);
         await SendEpicPieceListAsync(stream,s);
-		await SendSwitchInventoryAsync(stream,s,"town-1361");
 		await SendAsync(stream, s, 0, 172, S100LogBytes.Town172.ToArray(), "town-172");
 		await SendAsync(stream, s, 0, 174, S100LogBytes.Town174.ToArray(), "town-174");
 		await SendAsync(stream, s, 0, 528, S100LogBytes.Town528.ToArray(), "town-528");
 		await SendPcRoomBuffAsync(stream,s,"town-473",DateTimeOffset.UtcNow);
         await PublishAuctionServicesAsync(stream,s);
 		s.Phase = "Town";
+        await SendSwitchInventoryAsync(stream,s,"town-1361");
         s.TownAvatarRefreshPending = false;
+        s.TownLoginReadySince = Environment.TickCount64;
         await GuildLoginAsync(stream,s);
         await PublishRoleFriendsAsync(s);
         if(s.Selected!=null)await RefreshFriendPresenceAsync(s.Selected.Id);
@@ -2498,7 +2523,9 @@ public sealed partial class GameServer
         if(s.Altar!=null) await PublishAltarEntriesAsync(stream,s);
 		await SendAsync(stream, s, 0, 1947, s.Selected==null?S100LogBytes.Town1947.ToArray():ExileCounts1947(s.Selected,DateTimeOffset.UtcNow), "dungeon-1947");
 		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14A(), "dungeon-item14a");
-		await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14B(), "dungeon-item14b");
+        await SendAsync(stream, s, 0, 14, Packets.ItemUpdate14B(), "dungeon-item14b");
+        if(s.Selected is {} wearer && Packets.AmplifiedWorn14(wearer) is {} updates)
+            await SendAsync(stream,s,0,14,updates,"dungeon-amplified14");
 		await SendAsync(stream, s, 0, 1617, S100LogBytes.Town1617.ToArray(), "dungeon-1617");
 		byte[] array = S100LogBytes.Town86.ToArray();
 		array[1] = (byte)s.Selected.Id;
@@ -2517,6 +2544,13 @@ public sealed partial class GameServer
         if(s.Selected!=null && !CurrentPlayer(s) && op is not (1 or 4 or 7 or 8 or 469 or 1715))
         {
             await SendAsync(stream,s,1,op,Packets.Fail(20),"retired-native-character-command");
+            return;
+        }
+        // The local server has no payment provider. End the pending UI request
+        // without opening an external shop, crediting a wallet or sending a notice.
+        if (op==65 && body.Length==0)
+        {
+            await SendAsync(stream,s,1,65,Packets.Fail(0),"shop-unavailable65");
             return;
         }
         if(await TryPlayerTradeAsync(stream,s,op,body))return;
@@ -2544,6 +2578,8 @@ public sealed partial class GameServer
                 ? _store.NpcCounts(s.Selected,BitConverter.ToUInt32(body),DateTimeOffset.UtcNow) : Packets.Fail(4);
             await SendAsync(stream,s,1,707,counts,"shop-limits707");return;
         }
+        if (op==1122) { await OpenKeyedNotebookAsync(stream,s,body);return; }
+        if (op==102) { await HatchCreatureAsync(stream,s,body);return; }
         if (op==1787) { await HandleUniqueAvatarAsync(stream,s,body);return; }
         if (op==17 && await TryEarringTradeAsync(stream,s,body)) return;
         if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
@@ -6390,15 +6426,7 @@ public sealed partial class GameServer
 			// DIAG fix-exit-avatar2: also flag a re-send on the client's first
 			// op31 in town (the op42 op2 above is discarded mid-transition).
 			s.NeedTownAvatarResend = true;
-			// DIAG fix-exit-avatar3: also raise TownAvatarRefreshPending so
-			// CompleteInitialTownAppearanceAsync fires on the client's first
-			// heartbeat (op1715) after town entry. That line never ran:
-			// TownAvatarRefreshPending is never set true anywhere in the
-			// tree (only cleared), so the flag stayed false and the full
-			// avatar sequence (op2 637 + op2 549 + avatar inv + pets) was
-			// never re-sent. op31 alone is not a reliable trigger — a user
-			// who returns to town and just walks around never sends op31.
-			// Keep NeedTownAvatarResend (op31 path) as a fallback.
+			// Replay town appearance once the actor is ready after dungeon exit.
 			s.TownAvatarRefreshPending = true;
 			_log.Write($"DIAG fix-exit-avatar3 id={s.Selected?.Id} TownAvatarRefreshPending set on exit-dungeon");
 			await SendAsync(stream, s, 1, 42, new byte[1] { 1 }, "ack-exit42");

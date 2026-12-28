@@ -35,7 +35,10 @@ public static partial class PastQuests
     public static uint[] Plan(CharRow row)
     {
         var before=CharStore.GetCompletedQuests(row).ToHashSet();var flags=before.ToHashSet();var active=CharStore.GetAcceptedQuests(row).ToHashSet();var all=Data.Value.ToDictionary(d=>d.Id);
-        bool Match(Definition q) => q.Level < row.Level && !LevelStory.ExcludedFromSkip(q.Id)
+        bool Match(Definition q) => q.Level < row.Level &&
+            // Manual "complete past quests" only. Keep the training chain and
+            // the automatic level-up/GM story exclusions unchanged.
+            (q.Id==4740 || !LevelStory.ExcludedFromSkip(q.Id))
             && QuestCatalog.Awakening(q.Id) == 0 && MatchesForPlay(q,row)
             && BladeSongRestrictions.CanAcceptQuest(row,q.Id);
         bool Tree(Definition q,HashSet<uint> pending,HashSet<uint> visiting)

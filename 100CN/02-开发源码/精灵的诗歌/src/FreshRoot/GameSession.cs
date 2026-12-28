@@ -292,6 +292,7 @@ public sealed class GameSession
 	public bool BackpackInitSent;
 
     public bool TownAvatarRefreshPending;
+    public long? TownLoginReadySince;
 
 	internal readonly Dictionary<ushort, int> InteractionTraceCounts = new();
 

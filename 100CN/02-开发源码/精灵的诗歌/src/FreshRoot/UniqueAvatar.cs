@@ -130,5 +130,10 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,1929,BitConverter.GetBytes(result.Gauge),"avatar-gauge1929");
         await SendItemMain13Async(stream,s);
         await SendAvatarInventoryAsync(stream,s);
+        int mode=BitConverter.ToInt32(body,13);
+        string cost=mode switch {0=>"玄晶×1",1=>"高级装扮×2（不消耗玄晶）",_=>"稀有装扮×2、玄晶×12"};
+        string outcome=result.Upgraded?"成功":"未升级";
+        _log.Write($"DIAG avatar1787 id={result.Row.Id} mode={mode} upgraded={result.Upgraded} product={result.Product} gauge={result.Gauge}");
+        await ActivityTextAsync(stream,s,$"神器装扮{outcome}，消耗{cost}。能量 {result.Gauge}/4，下次升级概率 {(result.Gauge==4?10:5)}%。");
     }
 }

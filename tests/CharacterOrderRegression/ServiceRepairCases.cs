@@ -103,6 +103,11 @@ internal static class ServiceRepairCases
         async Task Invoke(string method,params object[] arguments)=>await (Task)typeof(GameServer).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(game,arguments)!;
         void Sql(string sql){using var db=new MySqlConnection(MySqlNativeStorage.Connection(cfg));db.Open();using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
         Seed(root=>{root["tutorial_finished"]=true;root["gold"]=10000;root["cera"]=10000;root["expert_job"]=new JsonObject{["id"]=3,["level"]=1,["exp"]=0,["machine_level"]=1,["durability"]=300};});
+        var beforeShop=s.Selected!.StateJson;
+        await Send(65,[]);
+        var refused=Frames().Single(f=>f.Class==1 && f.Op==65);
+        check(refused.Body.SequenceEqual(new byte[]{0,0,0}) && s.Selected.StateJson==beforeShop,
+            "C65 empty shop request receives a silent rejection without state changes");
         await Send(590,Convert.FromHexString("00010000000101000000F0003501FFFF"));
         var opened=Frames();
         check(Ack(590) && s.ExpertShop is {Fee:1,Grade:1} && opened.Any(f=>f.Class==0 && f.Op==525) &&

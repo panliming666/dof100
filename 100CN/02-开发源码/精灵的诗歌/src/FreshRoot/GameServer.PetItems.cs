@@ -49,6 +49,23 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,2,UserInfo637For(s,2),"pet-name-scene2");
     }
 
+    private async Task HatchCreatureAsync(Stream stream,GameSession s,byte[] body)
+    {
+        ushort slot=body.Length==3 && body[0]==7 ? BitConverter.ToUInt16(body,1) : ushort.MaxValue;
+        if(slot>=160 || !CurrentPlayer(s) || s.Phase!="Town" || s.Selected is not {} row ||
+            PetInventory.Read(row).FirstOrDefault(p=>p.Slot==slot) is not {} egg ||
+            _store.HatchPet(row,slot,egg.Item) is not {} saved)
+        {
+            await SendAsync(stream,s,1,102,[0,0,0],"hatch-rejected102");
+            return;
+        }
+        ApplyTicketRow(s,saved);
+        await SendAsync(stream,s,1,102,[1],"hatch-ok102");
+        var pets=PetInventory.Read(saved);
+        await SendAsync(stream,s,0,13,PetInventory.Bag(pets),"hatch-bag13");
+        await SendAsync(stream,s,0,105,PetInventory.Details(pets),"hatch-details105");
+    }
+
     private async Task UsePetItemAsync(Stream stream,GameSession s,ushort slot,byte list,uint instance,uint code)
     {
         var before=s.Selected;

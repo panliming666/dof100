@@ -1,0 +1,88 @@
+using FreshRoot;
+using System.Reflection;
+using System.Text.Json.Nodes;
+
+internal static class PlayerReportCases
+{
+    internal static void Rules(Action<bool,string> check)
+    {
+        var row=new CharRow(1,"test",0,"test",100,0,"{}");
+        var past=PastQuests.Plan(row);
+        check(past.Contains(4740u) && !past.Any(id=>id is >=4741 and <=4745) &&
+            !PastQuests.Plan(row with {Level=35}).Contains(4740u) && LevelStory.ExcludedFromSkip(4740),
+            "manual past quests allow only overlevel 4740 without changing auto-completion");
+        check(GameServer.PlannedRank(7,20,false,1,10,true)==10 &&
+            GameServer.PlannedRank(7,20,true,1,10,true)==1 &&
+            GameServer.PlannedRank(0,20,true,1,10,true)==0 &&
+            GameServer.PlannedRank(13,20,false,1,10,true)==13 &&
+            GameServer.PlannedRank(7,20,false,1,10,false)==null &&
+            GameServer.PlannedRank(7,20,true,1,10,false)==null,
+            "preset limits never create free ranks or reverse direction, manual limits remain strict");
+
+        var view=new SkillSwitchCN.Loadout(40,[new SkillSwitchCN.Part(3,1,7,401500091)]);
+        var full=GameServer.SwitchPacket(view);
+        check(full.Length==193 && BitConverter.ToUInt16(full)==40 && full[2]==38 &&
+            Enumerable.Range(0,38).All(i=>full.AsSpan(3+5*i,5).SequenceEqual(i==3?
+                new byte[]{1,3,1,7,0}:new byte[]{0,(byte)i,49,255,255})),
+            "N1361 restores skill and occupied part while explicitly clearing 37 stale slots");
+        check(GameServer.SwitchPacket(view with {Skill=0}).AsSpan(2).SequenceEqual(full.AsSpan(2)) &&
+            GameServer.SwitchPacket(SkillSwitchCN.Empty,view).SequenceEqual(new byte[]{1,0,3,49,255,255}),
+            "clear before selection preserves parts and N1360 removal remains a delta");
+
+        byte[] open=[0,67,0,..BitConverter.GetBytes(490711013),127,0,..BitConverter.GetBytes(490711014),3,0];
+        check(GameServer.ReadNotebook(open)==((ushort)67,(ushort)127,(ushort)3) &&
+            GameServer.ReadNotebook(open[..14])==null && GameServer.ReadNotebook([..open[..13],101,0])==null &&
+            GameServer.ReadNotebook([..open[..7],67,..open[8..]])==null &&
+            GameServer.ReadNotebook([..open[..9],0,0,0,0,3,0])==null,"C1122 validates both inputs and count");
+        var ack=GameServer.NotebookResult(67,127,3,68);
+        check(ack.Length==168 && ack[0]==1 && BitConverter.ToUInt16(ack,3)==3 &&
+            BitConverter.ToUInt32(ack,13)==490711015 && BitConverter.ToUInt32(ack,17)==3,
+            "C1122 reports incremental gain separately from the bag");
+        var actor=Packets.Mode1WithEquipment([(11,101010950u)],S100LogBytes.TownUserInfo549,null,null,
+            new(){[65547]=new(101010950,3,0,12)});
+        int at=actor.AsSpan().IndexOf(BitConverter.GetBytes(101010950))-1;
+        check(at>=0 && actor[at]==12 && actor[at+9]==12 && actor[at+27]==3 && actor[at+18]==3 &&
+            Packets.AmplifiedWorn14(row)==null,"actor slot 12 preserves amplification with zero value and +12 level");
+    }
+
+    internal static void Persistence(CharStore store,Action<bool,string> check)
+    {
+        string suffix=Guid.NewGuid().ToString("N")[..7],account="report_"+suffix;
+        store.EnsureAccount(account);
+        var row=store.CreateCharacter(account,"P"+suffix,0,0)!;
+        var commit=typeof(CharStore).GetMethod("CommitCharacterState",BindingFlags.Instance|BindingFlags.NonPublic,
+            null,[typeof(CharRow),typeof(string)],null)!;
+        var state=JsonNode.Parse(row.StateJson)!.AsObject();
+        ushort book=(ushort)CharStore.BagRange(row,490711013).Start;
+        ushort key=(ushort)Math.Max(book+1,CharStore.BagRange(row,490711014).Start);
+        state["inventory"]=new JsonArray(new JsonArray(book,490711013,3),new JsonArray(key,490711014,3));
+        string staged=PetInventory.Write(state.ToJsonString(),[new(0,63022,123),new(1,100330837,124)]);
+        row=(CharRow)commit.Invoke(store,[row,staged])!;
+        check(store.UnpackDanjin(row,book,490711013,key+1)==null &&
+            store.UnpackDanjin(row,book,490711013,key,4)==null,"wrong key slot or insufficient stock refuses notebook");
+        var full=JsonNode.Parse(row.StateJson)!.AsObject();
+        var range=CharStore.BagRange(row,490711015);
+        // Consumables can spill into unused quick slots after their own tab fills.
+        for(int i=3;i<=8;i++)full["inventory"]!.AsArray().Add(new JsonArray(i,490711013,3));
+        for(int i=range.Start;i<=range.End;i++)
+            if(i!=book && i!=key)full["inventory"]!.AsArray().Add(new JsonArray(i,490711013,3));
+        row=(CharRow)commit.Invoke(store,[row,full.ToJsonString()])!;
+        check(store.UnpackDanjin(row,book,490711013,key)==null,"full output bag refuses the exchange");
+        // A successful optimistic commit against the same snapshot also proves no debit.
+        row=(CharRow)commit.Invoke(store,[row,staged])!;
+        var first=store.UnpackDanjin(row,book,490711013,key)!;
+        var batch=store.UnpackDanjin(first.Row,book,490711013,key,2)!;
+        row=batch.Row;
+        check(CharStore.GetInventory(row).Single(x=>x.ItemId==490711015).Count==3 &&
+            CharStore.GetInventory(row).All(x=>x.ItemId is not (490711013 or 490711014)) &&
+            store.UnpackDanjin(row,book,490711013,key)==null,"single then batch consume exactly three pairs and reject repeats");
+        check(store.MovePet(row,7,0,63022,3,26,0,1)==null,"an egg cannot be worn");
+        row=store.HatchPet(row,0,63022)!;
+        check(store.HatchPet(row,0,63022)==null,"repeated hatch refused");
+        row=store.HatchPet(row,1,100330837)!;
+        row=store.MovePet(row,7,0,63023,3,26,0,1)!.Row;
+        check(PetInventory.Read(row).Any(p=>p.Slot==1000 && p.Item==63023) &&
+            PetInventory.Read(row).Any(p=>p.Slot==1 && p.Item==100330838),
+            "both Bobbie eggs hatch and the resulting pet equips in slot 26");
+    }
+}

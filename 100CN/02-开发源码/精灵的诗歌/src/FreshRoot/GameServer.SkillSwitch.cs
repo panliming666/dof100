@@ -10,18 +10,30 @@ namespace FreshRoot;
 public sealed partial class GameServer
 {
     // N1361 (15D0450) reads the selected skill and delegates the rest to
-    // the N1360 (15D0180) parser. An empty selection is still three bytes.
-    private static byte[] SwitchPacket(SkillSwitchCN.Loadout current,SkillSwitchCN.Loadout? previous=null)
+    // the N1360 (15D0180) parser. Full snapshots must clear stale parts.
+    internal static byte[] SwitchPacket(SkillSwitchCN.Loadout current,SkillSwitchCN.Loadout? previous=null)
     {
         var packet=new List<byte>();
-        if(previous==null) Wire.PutU16(packet,current.Skill);
+        if(previous==null)
+        {
+            Wire.PutU16(packet,current.Skill);
+            packet.Add(38);
+            for(byte target=0;target<38;target++)
+            {
+                var part=current.Parts.FirstOrDefault(p=>p.Target==target);
+                packet.Add(part==null?(byte)0:(byte)1);
+                packet.Add(target);
+                packet.Add(part?.List??(byte)49);
+                Wire.PutU16(packet,part?.Slot??ushort.MaxValue);
+            }
+            return packet.ToArray();
+        }
         var updates=new List<(byte Add,byte Target,byte List,ushort Slot)>();
-        if (previous!=null)
-            foreach(var old in previous.Parts)
-                if (!current.Parts.Any(p=>p.Target==old.Target))
-                    updates.Add((0,old.Target,49,ushort.MaxValue));
+        foreach(var old in previous.Parts)
+            if (!current.Parts.Any(p=>p.Target==old.Target))
+                updates.Add((0,old.Target,49,ushort.MaxValue));
         foreach(var item in current.Parts)
-            if (previous==null || !previous.Parts.Contains(item))
+            if (!previous.Parts.Contains(item))
                 updates.Add((1,item.Target,item.List,item.Slot));
         packet.Add((byte)updates.Count);
         foreach(var x in updates)
@@ -34,10 +46,13 @@ public sealed partial class GameServer
         return packet.ToArray();
     }
 
-    private Task SendSwitchInventoryAsync(Stream stream,GameSession s,string tag)
+    private async Task SendSwitchInventoryAsync(Stream stream,GameSession s,string tag)
     {
         var view=s.Selected==null ? SkillSwitchCN.Empty : _store.ActiveSwitch(s.Selected);
-        return SendAsync(stream,s,0,1361,SwitchPacket(view),tag);
+        // Nonzero skill selections toggle on the client. Reset before replay.
+        if(view.Skill!=0)
+            await SendAsync(stream,s,0,1361,SwitchPacket(view with {Skill=0}),tag+"-clear");
+        await SendAsync(stream,s,0,1361,SwitchPacket(view),tag);
     }
 
     private async Task SyncSwitchChangesAsync(Stream stream,GameSession s,CharRow before)
@@ -47,7 +62,7 @@ public sealed partial class GameServer
         var next=_store.ActiveSwitch(selected);
         if (prior.Skill!=next.Skill)
         {
-            await SendAsync(stream,s,0,1361,SwitchPacket(next),"skill-switch-skill-change");
+            await SendSwitchInventoryAsync(stream,s,"skill-switch-skill-change");
             return;
         }
         byte[] delta=SwitchPacket(next,prior);
@@ -76,6 +91,7 @@ public sealed partial class GameServer
         }
         ApplyTicketRow(s,updated);
         await SendAsync(stream,s,1,1421,Packets.Ack(),"skill-switch-saved");
+        await SendSwitchInventoryAsync(stream,s,"skill-switch-confirm1361");
         var current=_store.ActiveSwitch(updated);
         bool skillOnly=body[2]==38;
         if (current.Skill!=0 && current.Parts.Length>0 && (skillOnly || body[3]!=49))

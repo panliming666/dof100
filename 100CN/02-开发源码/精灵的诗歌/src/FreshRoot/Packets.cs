@@ -11400,7 +11400,16 @@ public static partial class Packets
 					if (craft?.GetValueOrDefault(65536 + item) is {} medal && medal.Item == item2 && MedalDaphne.HasSockets(medal.Gems))
 						Convert.FromHexString(medal.Gems).AsSpan().CopyTo(sockets);
 				}
-				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(ModCatalog.ShowCard(c.EnchantCard)){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,13);array4[17]=c.EnchantStage;}if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[18]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);}
+				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(ModCatalog.ShowCard(c.EnchantCard)){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,13);array4[17]=c.EnchantStage;}if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;
+                    array4[18]=(byte)(c.Type>=128?128:c.Type);
+                    BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,19);
+                    // Native actor amplification fields precede the variable seal block.
+                    if(c.Type is >=1 and <=4)
+                    {
+                        array4[27]=(byte)c.Type;
+                        BitConverter.GetBytes((ushort)c.Value).CopyTo(array4,28);
+                    }
+                }
 				// CN100 mode 1 uses length-prefixed fields before the optional seal and socket inserts.
 				if (craft?.GetValueOrDefault(65536+item) is {} linked && linked.Item==item2)
 				{
@@ -11646,6 +11655,28 @@ public static partial class Packets
 	// count 0. The client computes the equip/unequip stat delta from item
 	// lists (op13/op14) only, not from Mode1 — without this delta, equipping
 	// shows nothing (the item has left the bag, op13 carries no row for it).
+    // Reconcile only the affected worn slots after dungeon entry. Transport
+    // applies the current craft projection to every 153-byte inventory row.
+    internal static byte[]? AmplifiedWorn14(CharRow row)
+    {
+        var states=CharStore.GetCraftState(row);
+        if(!states.Any(pair=>pair.Key>=65536 && pair.Value.Type is >=1 and <=4))return null;
+        var affected=CharStore.EquipmentForClient(row).Where(e=>e.EquipSlot>=11 &&
+            states.TryGetValue(65536+e.EquipSlot,out var state) && state.Item==e.ItemId &&
+            state.Type is >=1 and <=4 && GiftCatalog.AvatarSlot(e.ItemId)<0).ToArray();
+        if(affected.Length==0)return null;
+        var seals=CharStore.GetUnsealed(row);
+        var durability=CharStore.GetDurability(row);
+        var result=new List<byte>{3};
+        Wire.PutU16(result,checked((ushort)affected.Length));
+        foreach(var item in affected)
+        {
+            var delta=WornUpdate14(CharStore.ActorSlotForEquipSlot(item.EquipSlot),item.EquipSlot,item.ItemId,seals,durability);
+            result.AddRange(delta.AsSpan(3).ToArray());
+        }
+        return result.ToArray();
+    }
+
     public static byte[] WornSnapshot13(CharRow row) {
         var equipment=CharStore.EquipmentForClient(row).Where(e=>e.EquipSlot>=11 && GiftCatalog.AvatarSlot(e.ItemId)<0).OrderBy(e=>CharStore.ActorSlotForEquipSlot(e.EquipSlot)).ToArray();
         var seals=CharStore.GetUnsealed(row);var durability=CharStore.GetDurability(row);

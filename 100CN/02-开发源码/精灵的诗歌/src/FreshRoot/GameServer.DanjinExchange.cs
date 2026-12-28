@@ -33,15 +33,18 @@ public sealed partial class CharStore
         return next==null ? null : new(next,gains[0].Slot,box,gains[0].Count);
     }
 
-    internal NpcBuyResult? UnpackDanjin(CharRow row,ushort slot,long source)
+    internal NpcBuyResult? UnpackDanjin(CharRow row,ushort slot,long source,
+        int? keySlot=null, int count=1)
     {
         var (item,quantity)=DanjinContents(source);
-        if(quantity<=0 || row.Level<1) return null;
-        var edit=FestivalExchange(row,[(source,1,slot),(490711014,1,null)],item,quantity);
+        if(quantity<=0 || row.Level<1 || count is <1 or >100 || keySlot==slot ||
+           (keySlot==null && count!=1)) return null;
+        var edit=FestivalExchange(row,[(source,count,slot),(490711014,count,keySlot)],item,quantity*count);
         if(edit==null || edit.FestivalCost!=null) return null;
         var bag=GetInventory(row);
         var gains=GetInventory(edit.After).Where(i=>i.ItemId==item && !bag.Contains(i)).ToArray();
-        if(gains.Length!=1) return null;
+        if(gains.Length!=1 || gains[0].Count-bag.Where(i=>i.Slot==gains[0].Slot && i.ItemId==item).Sum(i=>i.Count)!=quantity*count)
+            return null;
         var next=CommitCharacterState(row,edit.After.StateJson);
         return next==null ? null : new(next,gains[0].Slot,item,gains[0].Count);
     }
@@ -53,6 +56,42 @@ public sealed partial class GameServer
         CurrentPlayer(s) && s.Phase=="Town" && s.Selected?.AccountId==s.Account &&
         s.Selected!=null && s.SpecialRunKind==0 && s.SpecialRunPartyId==0 &&
         VisibleTogether(2636) && !_store.PostgresUp;
+
+    internal static (ushort Book,ushort Key,ushort Count)? ReadNotebook(byte[] body)
+    {
+        if(body.Length!=15 || body[0]!=0 || BitConverter.ToUInt32(body,3)!=490711013 ||
+            BitConverter.ToUInt32(body,9)!=490711014) return null;
+        ushort book=BitConverter.ToUInt16(body,1),key=BitConverter.ToUInt16(body,7),count=BitConverter.ToUInt16(body,13);
+        if(book is 0 or ushort.MaxValue || key is 0 or ushort.MaxValue || key==book || count is <1 or >100) return null;
+        return (book,key,count);
+    }
+
+    internal static byte[] NotebookResult(ushort book,ushort key,ushort count,int slot)
+    {
+        var ack=new List<byte>(168){1,0,0};
+        Wire.PutU16(ack,count);
+        Wire.PutU16(ack,book);
+        Wire.PutU16(ack,key);
+        Wire.PutU16(ack,1);
+        // ACK shows this gain, subsequent N14 carries absolute stack counts.
+        ack.AddRange(Packets.UpdateItem14(slot,490711015,count).AsSpan(3).ToArray());
+        Wire.PutU32(ack,0);
+        return ack.ToArray();
+    }
+
+    private async Task OpenKeyedNotebookAsync(Stream stream,GameSession s,byte[] body)
+    {
+        if(s.Selected is not {} row || !CanUseDanjin(s) || IsAnyRaidChannel(s) ||
+            !SupplyAvailable(s,490711013) || ReadNotebook(body) is not {} request ||
+            _store.UnpackDanjin(row,request.Book,490711013,request.Key,request.Count) is not {} result)
+        {
+            await SendAsync(stream,s,1,1122,[0,0,0],"notebook-rejected1122");
+            return;
+        }
+        ApplyTicketRow(s,result.Row);
+        await SendAsync(stream,s,1,1122,NotebookResult(request.Book,request.Key,request.Count,result.Slot),"notebook-open1122");
+        await SendQuestInventoryChangesAsync(stream,s,row,result.Row);
+    }
 
     private async Task OpenDanjinItemAsync(Stream stream,GameSession s,ushort slot,long source,byte[]? use)
     {

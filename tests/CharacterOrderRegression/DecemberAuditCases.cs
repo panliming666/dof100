@@ -6,6 +6,7 @@ internal static class DecemberAuditCases
 {
     internal static void Rules(Action<bool,string> check)
     {
+        PlayerReportCases.Rules(check);
         var row=new CharRow(1,"test",0,"test",100,0,"{}");
         var cart=new uint[]{105314,105314,105737,105314,105737};
         check(cart.Select((id,i)=>GameServer.CartLine(id,i,cart.Length)).Select((b,i)=>
@@ -47,6 +48,7 @@ internal static class DecemberAuditCases
 
     internal static void Persistence(AppConfig cfg,CharStore store,FileLog log,string output,Action<bool,string> check)
     {
+        PlayerReportCases.Persistence(store,check);
         string suffix=Guid.NewGuid().ToString("N")[..7],account="audit_"+suffix;
         store.EnsureAccount(account);
         var created=store.CreateCharacter(account,"T"+suffix,0,0)!;
