@@ -11,6 +11,7 @@ namespace FreshRoot;
 public sealed class ChannelTable
 {
 	internal const int ExtraPortStart = 20000;
+	internal const int BrokerPortLimit = 20019; // exclusive; RemoteMultiplexBroker.NativePorts
 	internal const int ExtraPortLimit = 49152;
 	public sealed record ChanEndpoint(ChanDef Def, int Port);
 
@@ -50,7 +51,9 @@ public sealed class ChannelTable
 		DirectoryEndpoints = source.DirectoryEndpoints.Select(Bind).ToArray();
 	}
 
-	public ChannelTable(string scriptText,bool includeNeo=false)
+	public ChannelTable(string scriptText,bool includeNeo=false) : this(scriptText, includeNeo, false) { }
+
+	internal ChannelTable(string scriptText, bool includeNeo, bool remote)
 	{
 		string text = scriptText;
 		if (!Regex.IsMatch(text, "\\[server\\]\\s*111\\s*\\r?\\n", RegexOptions.IgnoreCase))
@@ -95,7 +98,6 @@ public sealed class ChannelTable
             }
             else text+="\n[server]\n99\n"+row+"[/server]\n";
         }
-		ScriptText = BuildScriptText(text);
 		List<ChanDef> list = new List<ChanDef>();
 		foreach (Match item in Regex.Matches(text, "\\[server\\](.*?)\\[/server\\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
 		{
@@ -154,6 +156,9 @@ public sealed class ChannelTable
 		}
         // Append PvP bindings without renumbering existing game ports.
         foreach(var duel in source.Where(d=>d.Type is 13 or 8))list2.Add(new(duel,Assign(duel)));
+		var merged = remote ? FitBrokerPorts(list2) : new HashSet<uint>();
+		list.RemoveAll(d => d.Group == 99 && merged.Contains(d.Id));
+		ScriptText = BuildScriptText(text, merged);
 		Endpoints = list2;
 		DirectoryEndpoints = list2.Where((ChanEndpoint e) => e.Def.Group != 98 && e.Def.Dungeon != "[stormpass]").ToArray();
 		GroupOrder = DirectoryGroupOrder.Where((uint g) => DirectoryEndpoints.Any((ChanEndpoint e) => e.Def.Group == g))
@@ -196,7 +201,36 @@ public sealed class ChannelTable
         return text.Insert(block.Groups[1].Index+block.Groups[1].Length,row).Insert(block.Index,maps);
     }
 
-	public static string BuildScriptText(string raw)
+	// The launcher requires the original 17 extra ports; the last two are optional.
+	internal static bool SupportsBrokerGamePorts(int[] ports) =>
+		ports.Contains(10019) && Enumerable.Range(ExtraPortStart, 17).All(ports.Contains) &&
+		ports.All(p => p == 10019 || p is >= ExtraPortStart and < BrokerPortLimit) &&
+		ports.Distinct().Count() == ports.Length;
+
+	// Keep special and raid routes stable. Reuse only redundant group 99 town
+	// lines for overflow routes, never the main port or fallback channel 14.
+	private static HashSet<uint> FitBrokerPorts(List<ChanEndpoint> routes)
+	{
+		var merged = new HashSet<uint>();
+		foreach (uint id in new uint[] { 11, 13, 12 })
+		{
+			int overflow = routes.FindIndex(e => e.Port >= BrokerPortLimit);
+			if (overflow < 0) break;
+			int spare = routes.FindIndex(e => e.Def.Group == 99 && e.Def.Type == 22 &&
+				e.Def.Id == id && e.Port >= ExtraPortStart && e.Port < BrokerPortLimit);
+			if (spare < 0) continue;
+			routes[overflow] = routes[overflow] with { Port = routes[spare].Port };
+			routes.RemoveAt(spare);
+			merged.Add(id);
+		}
+		if (routes.Any(e => e.Port >= BrokerPortLimit))
+			throw new InvalidDataException("远程频道超出登录器端口范围，普通分线不足。");
+		return merged;
+	}
+
+	public static string BuildScriptText(string raw) => BuildScriptText(raw, new HashSet<uint>());
+
+	private static string BuildScriptText(string raw, HashSet<uint> merged)
 	{
 		List<string> list = (from l in raw.Split('\n')
 			select l.TrimEnd('\r')).ToList();
@@ -262,6 +296,9 @@ public sealed class ChannelTable
 					for (int num8 = num4; num8 <= num7; num8++)
 					{
 						string text2 = list[num8];
+						if (result == 99 && merged.Count > 0 && num8 > num4 + 1 &&
+							uint.TryParse(Regex.Match(text2, @"^\s*(\d+)\s+").Groups[1].Value, out var rowId) &&
+							merged.Contains(rowId)) continue;
 						if (!text2.Contains("[stormpass]"))
 						{
 							string ending;
@@ -322,14 +359,17 @@ public sealed class ChannelTable
 		return false;
 	}
 
-	public static ChannelTable Load(string path, FileLog log,bool includeNeo=false)
+	public static ChannelTable Load(string path, FileLog log,bool includeNeo=false) =>
+		Load(path, log, includeNeo, false);
+
+	internal static ChannelTable Load(string path, FileLog log, bool includeNeo, bool remote)
 	{
 		if (!File.Exists(path))
 		{
 			log.Write("channel script missing, using built-in default: " + path);
-			return new ChannelTable(DefaultScript(),includeNeo);
+			return new ChannelTable(DefaultScript(),includeNeo,remote);
 		}
-		return new ChannelTable(File.ReadAllText(path),includeNeo);
+		return new ChannelTable(File.ReadAllText(path),includeNeo,remote);
 	}
 
 	public static string DefaultScript()

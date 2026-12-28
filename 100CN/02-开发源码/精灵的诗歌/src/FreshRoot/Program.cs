@@ -183,7 +183,8 @@ public static class Program
 			if (port == cfg.GamePort || port < ChannelTable.ExtraPortStart)
 				return Listen(port, listeners,cfg.NativeListenAddress);
 			if (!reserved.Contains(port) && TryListen(port, out var original)) return original;
-			while (next < ChannelTable.ExtraPortLimit)
+			// A relocated remote port outside the broker catalog breaks all logins.
+			while (next < (cfg.Remote.Enabled ? ChannelTable.BrokerPortLimit : ChannelTable.ExtraPortLimit))
 			{
 				int candidate = next++;
 				if (unavailable.Contains(candidate) || !TryListen(candidate, out var target)) continue;
@@ -195,7 +196,11 @@ public static class Program
 			throw new IOException($"附加频道端口 {port} 不可用，未能分配其他本机端口。");
 		}
 		var games = ports.Select(Bind).ToArray();
-		return (moved.Count == 0 ? table : new ChannelTable(table, moved), games);
+		var bound = moved.Count == 0 ? table : new ChannelTable(table, moved);
+		if (cfg.Remote.Enabled && (cfg.ChannelPort != 7001 || cfg.GamePort != 10019 || cfg.RelayPort != 20181 ||
+			!ChannelTable.SupportsBrokerGamePorts(GamePorts(cfg, bound))))
+			throw new IOException("远程监听端口与登录器不兼容，请检查固定端口及频道表。");
+		return (bound, games);
 	}
 
 	private static async Task<int> RunAsync(string root, AppConfig cfg, FileLog log)
@@ -224,7 +229,7 @@ public static class Program
 			var store = new CharStore(cfg, log, root);
 			string script = Path.Combine(root, cfg.ChannelScriptPath);
 			if (!File.Exists(script)) throw new FileNotFoundException("缺少频道表", script);
-			var table = ChannelTable.Load(script, log, store.ActivitySwitches.Enabled(NeoDimensionCN.Event));
+			var table = ChannelTable.Load(script, log, store.ActivitySwitches.Enabled(NeoDimensionCN.Event), cfg.Remote.Enabled);
 			if (table.Endpoints.Count == 0) throw new InvalidDataException("频道表无可用频道");
 			var channel = Listen(cfg.ChannelPort, listeners,cfg.NativeListenAddress);
 			var bound = BindGamePorts(cfg, table, log, listeners);
@@ -372,7 +377,7 @@ public static class Program
 		int fails = 0;
 		var store = new CharStore(cfg, log, root);
 		var script = Path.Combine(root, cfg.ChannelScriptPath);
-		var channelTable = ChannelTable.Load(script, log, store.ActivitySwitches.Enabled(NeoDimensionCN.Event));
+		var channelTable = ChannelTable.Load(script, log, store.ActivitySwitches.Enabled(NeoDimensionCN.Event), cfg.Remote.Enabled);
 		Check("config", ok: true, $"channel={cfg.ChannelPort} game={cfg.GamePort} public={cfg.PublicAddress}");
 		Check("channel-script", File.Exists(script) && channelTable.Endpoints.Count > 0,
 			$"channels={channelTable.Channels.Count} endpoints={channelTable.Endpoints.Count}");
