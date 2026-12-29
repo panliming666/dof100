@@ -3,7 +3,10 @@ namespace FreshRoot;
 public static class AccountCargoPolicy {
  internal static string? Binding(long item)=>ModCatalog.Data.Binding.GetValueOrDefault(item)??Attach.Value.GetValueOrDefault(item);
  private static readonly Lazy<Dictionary<long,string>> Attach=new(()=>{using var f=typeof(AccountCargoPolicy).Assembly.GetManifestResourceStream("FreshRoot.account-cargo-policy.json.gz");using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Dictionary<long,string>>(z);});
- public static bool Allows(long item,bool unsealed){if(item==GiftCatalog.PureBloodAura||PrivilegeRentals.Contains(item))return false;var attach=Binding(item);return attach is "[free]" or "[account]" || !unsealed&&attach is "[sealing]" or "[sealing trade]";}
+ public static bool Allows(long item,bool unsealed){if(item==GiftCatalog.PureBloodAura||PrivilegeRentals.Contains(item))return false;var attach=Binding(item);
+  // Confirmed transferable boxes missing the attach tag. Never override an explicit restriction.
+  if(string.IsNullOrWhiteSpace(attach) && item is 490710858 or 490711115 or 490711030)return true;
+  return attach is "[free]" or "[account]" || !unsealed&&attach is "[sealing]" or "[sealing trade]";}
 }
 public sealed partial class CharStore {
  private static readonly string[] CargoAttributes={"unsealed","durability","equipment_craft","change_ability",AdventureExpiry};

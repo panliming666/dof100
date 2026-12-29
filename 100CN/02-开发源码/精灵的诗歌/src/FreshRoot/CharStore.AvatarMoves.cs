@@ -106,6 +106,7 @@ public sealed partial class CharStore
                     details.ItemId == 0 ? now : details.PurchasedAt, 1, details.Ability));
             state = WithWornAvatars(WithEquipment(state, eq), worn);
             state = ExchangeTints(state,row,slot,WornTint+part,returnSlot);
+            state = ExchangeCloneVisual(row,state,part,incoming.ItemId,outgoing.ItemId);
             state = SkillSwitchCN.Move(state,1,slot,3,actor,returnSlot);
             var planned = row with { StateJson = state };
             if (!GetEquipment(planned).OrderBy(v => v.EquipSlot).SequenceEqual(eq.OrderBy(v => v.EquipSlot)) ||

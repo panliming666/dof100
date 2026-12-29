@@ -62,7 +62,12 @@ public sealed partial class CharStore
                 _ when GiftCatalog.OriginalSellPrice(item.ItemId) is {} original => original,
                 _ => 10
             };
-            if (unit <= 0 || (gear && (count != 1 || item.Count != 1))) return false;
+            // Only confirmed temporary growing relics are disposable at zero gold.
+            bool freeRelic = gear && unit <= 0 && GrowingRelic.Equipment(item.ItemId)
+                && GetCraftState(row).GetValueOrDefault(slot) is { GrowthUntil: > 0 } temporary
+                && temporary.Item == item.ItemId && temporary.GrowthUntil>System.DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (freeRelic) unit=0;
+            if ((!freeRelic && unit <= 0) || (gear && (count != 1 || item.Count != 1))) return false;
             long credit = (long)unit * count;
             if (credit > int.MaxValue - gold - total) return false;
             total += credit;

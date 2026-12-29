@@ -128,6 +128,7 @@ public sealed partial class GameServer
     private sealed record ClassicBatch(int Character,long Revision,LuckyResult[] Draws)
     {
         public ulong[] MailIds { get; init; }=[];
+        public int BagRewards { get; init; }
     }
     private sealed partial record Festival
     {
@@ -148,7 +149,7 @@ public sealed partial class GameServer
                 ReadFestival(state,owner.AccountId).LastClassic is not {} batch ||
                 batch.Character!=owner.Id || batch.Revision<=clock.ClassicReminder ||
                 batch.Draws is not { Length:1 or 10 } || batch.MailIds==null ||
-                batch.MailIds.Length!=batch.Draws.Length*2) return;
+                batch.MailIds.Length+batch.BagRewards!=batch.Draws.Length*2) return;
             var ids=batch.MailIds.ToHashSet();
             if (ids.Count!=batch.MailIds.Length) return;
             long now=AuctionNow();
@@ -226,11 +227,14 @@ public sealed partial class GameServer
                     if (gift.Item<=0 || gift.Count<=0 ||
                         (DanjinClassic.Box(gift.Item) &&
                          !GiftCatalog.Contains(gift.Item))) return null;
-                    letters.Add(new("土罐","土罐的袖珍罐","土罐的袖珍罐开启奖励已送达。",gift.Item,gift.Count));
+                    if(CharStore.TryPlaceJarReward(edit,gift.Item,gift.Count) is {} placed)
+                        edit=placed;
+                    else
+                        letters.Add(new("土罐","土罐的袖珍罐","背包空间不足或需要单独接收，奖励已寄送。",gift.Item,gift.Count));
                 }
             }
             if (schedule!=Activities.Read().Revision || !CanUseDanjin(s)) return null;
-            batch=new ClassicBatch(row.Id,revision+1,results);
+            batch=new ClassicBatch(row.Id,revision+1,results){BagRewards=results.Length*2-letters.Count};
             return new(current with {LastClassic=batch},edit,letters.ToArray());
         });
         if (!ok || batch==null)

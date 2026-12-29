@@ -32,7 +32,9 @@ public sealed partial class GameServer {
       await HandleTrialPickupAsync(stream,s,body)) return true;
   if(await PickModCoinAsync(stream,s,body)) return true;
   if(body.Length<4)return s.MiangRun!=null || IsStoryDropRoom(s)||WatcherDungeons.Handles(s.DungeonId)||Sanctuary.Handles(s.DungeonId)||StormLane.Is(s.DungeonId);if(!s.GroundDrops.TryGetValue(BitConverter.ToUInt32(body,0),out var drop)){if(s.MiangRun==null && !IsStoryDropRoom(s) && !WatcherDungeons.Handles(s.DungeonId) && s.DungeonId!=100000151u && !Sanctuary.Handles(s.DungeonId) && !StormLane.Is(s.DungeonId))return false;await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-unknown43");return true;}
-  if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||drop.Map!=s.MapId)return true;
+  if(s.Phase!="Dungeon"||s.Selected==null||s.Account!=s.Selected.AccountId||drop.Map!=s.MapId){
+   await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-stale43");return true;
+  }
   if(drop.Item==JewelPouch && !drop.Picked && (!CurrentPlayer(s) ||
      drop.Count!=1 || !VisibleTogether(4181))){
    await SendAsync(stream,s,1,43,Packets.Fail(22),"jewel-pouch-expired43");return true;

@@ -103,6 +103,24 @@ internal static class ServiceRepairCases
         async Task Invoke(string method,params object[] arguments)=>await (Task)typeof(GameServer).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(game,arguments)!;
         void Sql(string sql){using var db=new MySqlConnection(MySqlNativeStorage.Connection(cfg));db.Open();using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
         Seed(root=>{root["tutorial_finished"]=true;root["gold"]=10000;root["cera"]=10000;root["expert_job"]=new JsonObject{["id"]=3,["level"]=1,["exp"]=0,["machine_level"]=1,["durability"]=300};});
+        var preJar=s.Selected!.StateJson;
+        Seed(root=>root["inventory"]=new JsonArray(new JsonArray(9,100050949,1),new JsonArray(65,31,2)));
+        await Send(267,[0,9,0]);
+        check(Ack(267) && Frames().Any(f=>f.Op==251) && CharStore.LockedInBag(store.FindCharacter(role.Id)!,9),
+              "lock dispatch persists equipment protection");
+        await Send(268,[0,9,0]);
+        check(Ack(268) && !CharStore.LockedInBag(store.FindCharacter(role.Id)!,9),"unlock dispatch");
+        await Send(705,[0,65,0]);
+        check(Ack(705) && CharStore.LockedInBag(store.FindCharacter(role.Id)!,65),"pin dispatch");
+        await Send(706,[0,65,0]);
+        check(Ack(706) && !CharStore.LockedInBag(store.FindCharacter(role.Id)!,65),"unpin dispatch");
+        var useContract=new byte[15]; useContract[0]=65;useContract[3]=1;useContract[7]=31;
+        await Send(44,useContract);
+        check(Ack(44) && CharStore.GetInventory(store.FindCharacter(role.Id)!).Any(x=>x.ItemId==31 && x.Count==1) &&
+            store.PremiumExpirations(account).GetValueOrDefault((byte)22)>DateTimeOffset.UtcNow.AddDays(2).ToUnixTimeSeconds(),
+            "bag contract consumes one and persists entitlement");
+        s.Selected=(CharRow)commit.Invoke(store,[s.Selected,preJar])!;
+        Refresh();
         var beforeShop=s.Selected!.StateJson;
         await Send(65,[]);
         var refused=Frames().Single(f=>f.Class==1 && f.Op==65);
@@ -514,8 +532,23 @@ internal static class ServiceRepairCases
             s.WisdomLootGranted=false;s.WisdomLootPlan=null;s.WisdomRewardPlan=null;s.GroundDrops.Clear();
             await Send(46,new byte[20]);
             check(!Frames().Any(f=>f.Op==1140),"no catalog award before clear");
-            s.SettlementStarted=true;
-            s.KilledByMap[s.MapId]=Packets.BaseRoomMonsters(s.MapId).Select(m=>(uint)m.Item1).ToHashSet();
+            s.WisdomPillarInitialized=true;
+            uint pillar=Packets.WisdomRewardActor(s.MapId);
+            byte[] hit=Kill(pillar)[..74];hit[30]=0;hit[4]=hit[5]=255;
+            await Send(39,hit);
+            check(!s.WisdomLootGranted && !s.SettlementStarted,"no reward for premature pillar");
+            s.KilledByMap[s.MapId]=Packets.BaseRoomMonsters(s.MapId).Select(m=>(uint)m.Item1)
+                .Where(id=>id!=pillar && id!=pillar-1).ToHashSet();
+            await Send(39,Kill(pillar-1));
+            check(!s.SettlementStarted && !s.WisdomLootGranted && !Frames().Any(f=>f.Op==31),
+                "last enemy waits for Wisdom pillar");
+            await Send(46,new byte[20]);
+            check(!s.WisdomLootGranted && !s.SettlementPublished,"early settlement cannot manufacture pillar loot");
+            await Send(39,hit);
+            check(s.SettlementStarted && s.WisdomLootGranted && Frames().Count(f=>f.Op==38)==1 &&
+                Frames().Any(f=>f.Op==31),"pillar produces one ground event before settlement");
+            await Send(39,hit);
+            check(!Frames().Any(f=>f.Op==38 || f.Op==31),"repeated pillar is idempotent");
             await Send(46,new byte[20]);
             var total=initialPieces+(difficulty==0?1:3);
             check(Frames().Any(f=>f.Op==1140 && PieceTotal(f.Body)==total) && s.SettlementPublished && s.WisdomLootGranted,

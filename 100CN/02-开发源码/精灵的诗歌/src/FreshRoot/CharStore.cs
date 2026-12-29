@@ -1792,7 +1792,7 @@ public sealed partial class CharStore
     private static readonly HashSet<long> AdditionalGiftEmblems = new(){2500020,2500023,2500026,2500029,2500030,2510022,2510025,2510028,2510031,2510034,2520022,2520025,2520028,2520031,2520034,2530022,2530025,2530028,2530031,2530034,490706381,490706382,490706383};
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
-        if (ModCatalog.Coin(itemId)!=null || ModCatalog.HiddenCollectionCoin(itemId)) return (121,176);
+        if (itemId==MythLight || ModCatalog.Coin(itemId)!=null || ModCatalog.HiddenCollectionCoin(itemId)) return (121,176);
         if (itemId is >=490009250 and <=490009254 or 490009487 or 490009751 or 490009758) return (121,176);
         if (itemId is 490009248 or 490009249 or >=490009736 and <=490009750 or >=490009752 and <=490009757 or
             >=490009759 and <=490009805) return (65,120);

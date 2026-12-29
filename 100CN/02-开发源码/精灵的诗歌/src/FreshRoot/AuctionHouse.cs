@@ -7296,7 +7296,11 @@ public sealed partial class GameServer
         if (row0 == null) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-nochar"); return; }
         if (row0.AccountId == account && await TrySellTerraniumAsync(stream,s,body,row0,items)) return;
         if (row0.AccountId != account || !CharStore.TryPrepareSale(row0, items, out var state, out var total, out var detail))
-        { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-invalid"); return; }
+        {
+            await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-invalid");
+            await ActivityFeedbackAsync(stream,s,"本次未出售任何物品，请检查物品锁、可出售状态及数量。");
+            return;
+        }
         var after = _store.CommitSale(row0, state);
         if (after == null)
         { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-conflict"); return; }
@@ -7484,6 +7488,7 @@ public sealed partial class GameServer
         byte[] body = Packets.ItemMain13Town(gold, inventory, extra, CharStore.GetUnsealed(s.Selected),
             CharStore.GetDurability(s.Selected));
         await SendAsync(stream, s, 0, 13, body, "item13-refresh");
+        await ReplayBagProtectionAsync(stream,s);
     }
 
     // ---- op18 Protobuf 小工具 ----
@@ -8258,7 +8263,7 @@ public sealed partial class GameServer
                 if (grant == null)
                 {
                     deferred.Add(issue);
-                    _log.Write($"DIAG mailbox-extract-deferred char={charId} mail={m.Id} itemIndex={idx}");
+                    _log.Write($"DIAG mailbox-extract-deferred char={charId} mail={m.Id} itemIndex={idx} item={issue.Item} tab={issue.Tab} reason={issue.Reason}");
                     continue;
                 }
                 teamChanged|=indices.Any(i=>AdventureRules.Currency(m.Items[i].ItemId)!=TeamCurrency.None);
@@ -8284,7 +8289,10 @@ public sealed partial class GameServer
             PutU64(ack, cid);
             Wire.PutU32(ack, 0);
         }
-        await SendAsync(stream, s, 1, 95, ack.ToArray(), "mailbox-extract");
+        // A denied extraction must not trigger the successful attachment handler.
+        if(claimed.Count==0 && deferred.Count>0)
+            await SendAsync(stream,s,1,95,Packets.Fail(20),"mailbox-extract-denied");
+        else await SendAsync(stream, s, 1, 95, ack.ToArray(), "mailbox-extract");
         await SendInboxViewAsync(stream,s,page);
         await MailFailuresAsync(stream,s,claimed.Count,stale,deferred);
         _log.Write($"DIAG mailbox-extracted char={charId} claimed={claimed.Count} of={claimIds.Count} cids=[{string.Join(",", claimIds)}]");

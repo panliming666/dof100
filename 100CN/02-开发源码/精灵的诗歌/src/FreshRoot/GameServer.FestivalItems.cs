@@ -157,7 +157,7 @@ public sealed partial class GameServer
             {
                 // Record only the mail IDs allocated for this paid batch, in its existing commit.
                 var letters=change.Added.Mails;
-                if (opened.Character!=row.Id || letters.Count!=opened.Draws.Length*2 ||
+                if (opened.Character!=row.Id || opened.BagRewards<0 || letters.Count+opened.BagRewards!=opened.Draws.Length*2 ||
                     letters.Any(m=>m.ToCharId!=row.Id || m.ToAccount!=row.AccountId)) return false;
                 change.Added.Festivals[row.AccountId]=sale.State with {
                     LastClassic=opened with { MailIds=letters.Select(m=>m.Id).ToArray() }

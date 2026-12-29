@@ -124,6 +124,9 @@ public sealed partial class GameServer
         if (before==null || after==null)
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"monthly-supply-reject44");
+            if(item==490710140 && before!=null && CurrentPlayer(s))
+                await ActivityFeedbackAsync(stream,s,before.Level>85 ? "黄金成长胶囊仅供 1 至 85 级角色使用。" :
+                    !place ? "请进入赛丽亚房间再使用黄金成长胶囊。" : "未使用成长胶囊，请检查道具锁和有效期。");
             return;
         }
         ApplyTicketRow(s,after);

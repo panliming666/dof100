@@ -533,6 +533,9 @@ public sealed partial class GameServer
         for (int slot = 0; slot < 14; slot++)
             BitConverter.GetBytes(avatars.TryGetValue(slot, out uint item) ? item : uint.MaxValue)
                 .CopyTo(packet, rows + slot * 25 + 1);
+        for(int part=0;part<8;part++)
+            if(avatars.TryGetValue(part,out var worn) && CharStore.CloneVisual(session.Selected,part,worn) is >0 and var visual)
+                BitConverter.GetBytes(visual).CopyTo(packet,rows+part*25+12);
         // Client 0x3365760 reads a separate visual item at row+12. For slot 9,
         // a positive visual item also requires a length-prefixed payload after
         // row+19 (0x33658db..0x33658f9 -> 0x35f9f50 -> 0x4954320).
@@ -775,7 +778,11 @@ public sealed partial class GameServer
 
 	private async Task SelectBurstAsync(Stream stream, GameSession s)
 	{
-        if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
+        if(s.Selected!=null)
+        {
+            ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
+            if(_store.RepairMythLight(s.Selected) is {} normalized)ApplyTicketRow(s,normalized);
+        }
         await RefreshDailyFatigueAsync(stream,s);
 		// Client clears EventMgr+0x38 (0x0325B78B -> 0x033B3C30) on channel switch and skips op8,
 		// so re-publish Noti 108 on every op4 to keep raid channels (414/462/482/2449) & events active.
@@ -1437,6 +1444,7 @@ public sealed partial class GameServer
 			ushort expansionExtraSlots = CharStore.GetExpansionExtraSlots(s.Selected);
 			byte[] body2 = ((s.Phase == "Town") ? Packets.ItemMain13Town(gold, inventory, expansionExtraSlots, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)) : Packets.ItemMain13(gold, inventory, expansionExtraSlots, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)));
 			await SendAsync(stream, s, 0, 13, body2, "op19-item13-main");
+            await ReplayBagProtectionAsync(stream,s);
 			if(srcListOrig==0&&dstListOrig==0&&num2==0&&outcome.MoveValue>0&&refreshed!=null)
 				await RefreshPlainMaterialMoveQuestsAsync(stream,s,num,refreshed.Id);
 			if (outcome.WornChanged && (IsWorn(srcList) || IsWorn(dstList)))
@@ -1629,6 +1637,11 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 44, Packets.Fail(20), "use-stackable-mismatch44");
 			return;
 		}
+        if(CharStore.IsJarContract(item.ItemId))
+        {
+            await ActivateJarContractAsync(stream,s,slot,instance,item.ItemId);
+            return;
+        }
         // 本版通过 C30 按格兑换。迟到的普通使用不能再次扣走同格的复活币道具。
         if(item.ItemId is 42 or 7180 or 7181 or 10098140)
         {
@@ -2338,6 +2351,7 @@ public sealed partial class GameServer
         await PublishAuctionServicesAsync(stream,s);
 		s.Phase = "Town";
         await SendSwitchInventoryAsync(stream,s,"town-1361");
+        if(s.Selected!=null)await ReplayBagProtectionAsync(stream,s);
         s.TownAvatarRefreshPending = false;
         s.TownLoginReadySince = Environment.TickCount64;
         await GuildLoginAsync(stream,s);
@@ -2571,6 +2585,7 @@ public sealed partial class GameServer
             return;
         }
         if(op==1418){await HandleRoomExitAsync(stream,s,body);return;}
+        if(op is 267 or 268 or 705 or 706){await HandleBagProtectionAsync(stream,s,op,body);return;}
         if(op==778){await HandleSkillSortAsync(stream,s,body);return;}
         if(op==1438&&CurrentPlayer(s)&&body.Length<=32)
         {if(!_store.ClientViews().HideStory)_store.SaveNativeOptions(s.Account,s.Selected.Id,1438,BitConverter.GetBytes((uint)s.Selected.Level));return;}
@@ -5250,7 +5265,9 @@ public sealed partial class GameServer
             if(s.MiangRun is {} miangFight && (!CurrentPlayer(s) || s.SettlementStarted || !miangFight.Active(s)))break;
             if (Ekern.Is(s.DungeonId) && await HandleEkernObjectAsync(stream,s,sid,body)) break;
             if (await HandleQuestObjectAsync(stream, s, sid, body)) break;
-            if(!await GrantWisdomLootAsync(stream,s,sid))break;
+            bool wisdomPillar=s.DungeonId==CharStore.WisdomDungeon && sid!=0 && sid==Packets.WisdomRewardActor(s.MapId);
+            if(wisdomPillar && (s.MapId!=s.WisdomBossMap || s.PlayerDead || !CurrentPlayer(s) ||
+                s.Phase!="Dungeon" || s.WisdomLootGranted || !s.WisdomPillarInitialized))break;
             _log.Write($"DIAG death-report dungeon={s.DungeonId} map={s.MapId} actor={sid} owner={(body.Length>=6?BitConverter.ToUInt16(body,4):0)} phase={s.Phase}");
 			            // Replay a death notification when the client retries; never re-award EXP or drops.
             if(sid<=ushort.MaxValue&&s.KilledByMap.TryGetValue(s.MapId,out var confirmed)&&confirmed.Contains(sid)){
@@ -5319,7 +5336,7 @@ public sealed partial class GameServer
             bool crowRescueExit=s.SpecialRunKind==11 && s.BlackCrow is {} rescueRun &&
                 rescueRun.EntryDungeon==s.DungeonId &&
                 TryGetRoomMonsterFor(s,(ushort)sid,out var rescueCode,out _,out _) && rescueRun.IsRescueTrigger(rescueCode);
-            bool sceneRemoval=crowRescueExit || BladeTerminal(s,sid) || StoryBoss.NoReward(s,sid) ||
+            bool sceneRemoval=wisdomPillar || crowRescueExit || BladeTerminal(s,sid) || StoryBoss.NoReward(s,sid) ||
                 (s.Land!=null && LostLandCN.Team(s.MapId,sid)==0) ||
                 ((s.DarkRun!=null || s.SanctuaryRun!=null || KurunCN.Is(s.DungeonId)) && Packets.IsExtendedFriend(s.MapId,sid)) ||
                 (s.ActiveDungeonRoute is { Quest: > 0 } storyRoute && storyRoute.Quest == s.SirocoChainQuest &&
@@ -5429,7 +5446,12 @@ public sealed partial class GameServer
             if(!sceneRemoval && s.SpecialRunKind==11 && s.BlackCrow is {} crow &&
                TryGetRoomMonsterFor(s,(ushort)sid,out var crowCode,out _,out _))
                 await RecordCrowDefeatAsync(s,crow,(ushort)sid,crowCode);
-            if (crowRescueExit)
+            if(wisdomPillar)
+            {
+                // This N38 consumes the pillar and carries its loot. Never emit a second empty death.
+                if(!await GrantWisdomLootAsync(stream,s,sid))break;
+            }
+            else if (crowRescueExit)
                 await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)sid,0,
                     Array.Empty<DungeonGroundDrop>()),"blackcrow-rescue-exit38");
             else if (s.Neo!=null)
@@ -5601,6 +5623,7 @@ public sealed partial class GameServer
                     Ekern.Is(s.DungeonId) ? Ekern.Won(s) :
                     storyLayout is { Quest: > 0 } ? StoryRoomCleared(s,s.MapId) :
                     BladeTerminal(s,sid) || Packets.ClearedEnemyCount(s.MapId,killedInRoom) >= roomCount) &&
+                    (s.DungeonId!=CharStore.WisdomDungeon || s.WisdomLootGranted) &&
                     (s.GrowthRun == null || GrowthBossDefeated(s)) &&
                     (s.DungeonId!=CharStore.RevelationDungeon || Revelation.Won(s)) &&
                     (s.AccelerationRun == null || AccelerationBossDefeated(s)) &&
@@ -5965,8 +5988,7 @@ public sealed partial class GameServer
                 if (!ReferenceEquals(recorded,s.Selected)) ApplyTicketRow(s,recorded);
             }
             if(s.DungeonId==CharStore.WisdomDungeon &&
-               (!await GrantWisdomLootAsync(stream,s,Packets.WisdomRewardActor(s.MapId)) ||
-                !await SettleWisdomPiecesAsync(stream,s)))break;
+               !await SettleWisdomPiecesAsync(stream,s))break;
             await HandleAntonClearAsync(stream,s);
             OnMiangDungeonCleared(s);
             await ReviveClearedPartyAsync(s);
