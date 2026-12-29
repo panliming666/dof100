@@ -1,11 +1,11 @@
 {
   "schema": 3,
   "profile": "cn100-wisdom-50",
-  "evidence": "Server rules: gold 10%, at least one epic per run 50%, mythic 0.07%. Rainbow guarantees one mythic; optional companion epics reuse the configured base epic hit rate when no separate rate is supplied. Local adaptation of the referenced 95 server independent-trial mechanism: trial count/weights come from the current100 hellparty.etc default difficulty table, and a conditional binomial quantity draw preserves the configured per-run hit rate. This calibration is not a recovered official Wisdom server formula. Equipment identities/weights are PVF area78. Wisdom crystal fragments are guaranteed, normal 8-11 and adventure 11-14. No pity. User revision: ancient wisdom remnants (10313659) independently drop at20%, uniformly1-3 on success; wisdom guidance crystals (10313633) independently drop at1%, exactly one on success. Both difficulties use the same material probabilities. This replaces the mythic-only remnant condition.",
+  "evidence": "Server rules: gold 10%, at least one epic per run 50%, mythic 25%. Rainbow guarantees one mythic; optional companion epics reuse the configured base epic hit rate when no separate rate is supplied. Local adaptation of the referenced 95 server independent-trial mechanism: trial count/weights come from the current100 hellparty.etc default difficulty table, and a conditional binomial quantity draw preserves the configured per-run hit rate. This calibration is not a recovered official Wisdom server formula. Equipment identities/weights are PVF area78. Wisdom crystal fragments are guaranteed, normal 8-11 and adventure 11-14. No pity. User revision: ancient wisdom remnants (10313659) independently drop at20%, uniformly1-3 on success; wisdom guidance crystals (10313633) independently drop at1%, exactly one on success. Both difficulties use the same material probabilities. This replaces the mythic-only remnant condition.",
   "scale": 100000,
   "rates": {
     "epicWeight": 50000,
-    "mythicWeight": 70,
+    "mythicWeight": 25000,
     "goldPillarWeight": 10000
   },
   "epic": {

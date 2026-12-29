@@ -43,14 +43,28 @@ internal static class PlayerReportCases
         check(routes==144 && ai==routes && boss==routes,"all 144 Storm layouts have eligible ore and time stone kills");
         foreach(byte diff in new byte[]{0,1})
         {
-            var rng=new Random(1418);int hit=0,stones=0;
+            DungeonRewards.WisdomPlan PillarAt(long ticket)
+            {
+                bool first=true;
+                return DungeonRewards.PrepareWisdom(diff,n=>{
+                    if(!first)return n-1;
+                    first=false;
+                    return ticket;
+                });
+            }
+            check(PillarAt(24999).PillarType==6 && PillarAt(25000).PillarType==3 &&
+                  PillarAt(34999).PillarType==3 && PillarAt(35000).PillarType==0,
+                  $"Wisdom {diff} rainbow 25% and gold 10% exact boundaries");
+            var rng=new Random(1418);int hit=0,stones=0,mythics=0;
             for(int i=0;i<10000;i++)
             {
                 var plan=DungeonRewards.PrepareWisdom(diff,b=>rng.NextInt64(b));
                 if(!plan.Rewards.Any(x=>x.Item==10313459))throw new Exception("Missing wisdom crystal fragments");
                 if(plan.Rewards.Any(x=>x.Item==10312874))stones++;
+                if(plan.NativeType==6)mythics++;
                 if(plan.Rewards.Count(x=>x.Item>=100000000)>(plan.NativeType==6?1:0))hit++;
             }
+            check(mythics is >=2350 and <=2650,$"Wisdom {diff} mythic hits {mythics}/10000");
             check(hit is >=4850 and <=5150 && stones is >=2300 and <=2700 && DungeonRewards.WisdomPieceCount(diff)==diff+1,
                 $"Wisdom {diff} epic hits {hit}/10000, stones {stones}, separate catalog pieces");
             DungeonRewards.PrepareWisdom(diff,b=>b-1,true,2);
