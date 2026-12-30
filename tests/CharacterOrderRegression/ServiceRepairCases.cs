@@ -103,10 +103,15 @@ internal static class ServiceRepairCases
         async Task Invoke(string method,params object[] arguments)=>await (Task)typeof(GameServer).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(game,arguments)!;
         void Sql(string sql){using var db=new MySqlConnection(MySqlNativeStorage.Connection(cfg));db.Open();using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
         Seed(root=>{root["tutorial_finished"]=true;root["gold"]=10000;root["cera"]=10000;root["expert_job"]=new JsonObject{["id"]=3,["level"]=1,["exp"]=0,["machine_level"]=1,["durability"]=300};});
+        var contractDraws=FestivalRules.Goods.Concat(FestivalRules.Lucky.SelectMany(g=>g.Items))
+            .Where(g=>PremiumContracts.Rules.ContainsKey(g.Item)).ToArray();
+        check(contractDraws.Length==8 && contractDraws.All(g=>GameServer.BoxJarContract(g).Item!=g.Item),
+            "all contract rewards in both native jar pools are boxed");
         var preJar=s.Selected!.StateJson;
         Seed(root=>{
             root["inventory"]=new JsonArray(new JsonArray(65,31,2),new JsonArray(66,44,1),
-                new JsonArray(67,2660409,1),new JsonArray(68,10000388,2),new JsonArray(69,10000388,1));
+                new JsonArray(67,2660409,1),new JsonArray(68,10000388,2),new JsonArray(69,10000388,1),
+                new JsonArray(70,30,2),new JsonArray(71,43,12),new JsonArray(72,2660703,3),new JsonArray(73,10000391,4));
             root["sort_lock"]=new JsonObject{["68"]=10000388};
             root["inventory_locks"]=new JsonObject{["69"]=10000388};
         });
@@ -115,14 +120,15 @@ internal static class ServiceRepairCases
         Refresh();
         var converted=CharStore.GetInventory(s.Selected!).OrderBy(x=>x.Slot).ToArray();
         check(converted.SequenceEqual(new (int,long,long)[]{(65,10150916,2),(66,10150917,1),(67,10150918,1),
-            (68,10150919,6),(69,10000388,1)}) && CharStore.PlanJarContracts(s.Selected!)==null &&
+            (68,10150919,6),(69,10000388,1),(70,10088649,2),(71,10088650,12),(72,10088651,3),(73,10150919,4)}) && CharStore.PlanJarContracts(s.Selected!)==null &&
             JsonNode.Parse(s.Selected!.StateJson)!["sort_lock"]!["68"]!.GetValue<long>()==10150919,
             "legacy boosters preserve quantities, position pins and safety locks across reload");
         s.Selected=(CharRow)commit.Invoke(store,[s.Selected,preJar])!;
         Refresh();
-        foreach(var (box,benefit,n) in new[]{(10150916,31,1),(10150917,44,1),(10150918,2660409,1),(10150919,10000391,3)})
+        foreach(var (box,benefit,n) in new[]{(10150916,31,1),(10150917,44,1),(10150918,2660409,1),(10150919,10000391,3),
+            (10088649,30,1),(10088650,43,1),(10088651,2660703,1),(10150919,10000391,1)})
         {
-            var drop=GameServer.BoxJarContract(new FestivalRules.Loot(box==10150919?10000388:benefit,1,5000));
+            var drop=GameServer.BoxJarContract(new FestivalRules.Loot(n==3?10000388:benefit,1,5000));
             check(drop.Item==box && drop.Count==n && drop.Weight==5000 &&
                 CharStore.TryPlaceJarReward(new(s.Selected!,s.Selected!),drop.Item,drop.Count)!=null,
                 "native booster fits bag without changing draw weight "+box);
@@ -131,8 +137,8 @@ internal static class ServiceRepairCases
             Seed(root=>root["inventory"]=new JsonArray(new JsonArray(65,box,n)));
             await Send(160,[65,0,(byte)n,0,0,0,0,0]);
             check(Ack(160) && CharStore.GetInventory(store.FindCharacter(role.Id)!).Count==0 &&
-                  store.PremiumExpirations(account).GetValueOrDefault(premium.Type)>=baseline+259200,
-                  "right click booster credits three days once "+box);
+                  store.PremiumExpirations(account).GetValueOrDefault(premium.Type)>=baseline+premium.Seconds*n,
+                  "right click booster credits original duration once "+box);
             long until=store.PremiumExpirations(account)[premium.Type];
             await Send(160,[65,0,(byte)n,0,0,0,0,0]);
             check(!Ack(160)&&store.PremiumExpirations(account)[premium.Type]==until,"empty booster slot replay "+box);
@@ -178,6 +184,88 @@ internal static class ServiceRepairCases
         await Invoke("SelectBurstAsync",memory,again);
         check(Frames().Single(f=>f.Op==1585).Body is {Length:38} slots && slots[1]==6 && slots[32]==5,
             "fresh selection restores all six preset slots");
+        var preSwitch=s.Selected!.StateJson;
+        long beltA=UniqueAvatarRules.Product(1,0,7,false),beltB=UniqueAvatarRules.Product(2,0,7,false);
+        Seed(root=>{
+            root["equipment"]=new JsonArray(new JsonArray(7,beltA));
+            root["worn_avatars"]=new JsonArray(new JsonArray(7,beltA,3,567,6));
+            root["avatar_inventory"]=new JsonArray(new JsonArray(4,beltB,3,789,1,7));
+            root["avatar_dyes"]=new JsonObject{["65543"]=new JsonObject{["Item"]=beltA,["Period"]=3,["Started"]=567,["Color"]=15}};
+        });
+        var stalePreset=s.Selected!;
+        await Send(1586,[2]);
+        Refresh();
+        check(Ack(1586) && Frames().Single(f=>f.Op==1586).Body.SequenceEqual(new byte[]{1,2}) &&
+            Frames().Single(f=>f.Op==1585).Body is {Length:85} pages && pages[0]==2 && pages[7]==1 && pages[8]==7 &&
+            BitConverter.ToUInt32(pages,9)==beltA && CharStore.GetWornAvatars(s.Selected!).Count==0 &&
+            CharStore.GetAvatarInventory(s.Selected!).Count==2, "C1586 empty third preset stores preview and returns actual clothes to bag");
+        check(store.SwitchPreset(stalePreset,1,out _)==null,"stale preset snapshot rejects concurrent change");
+        var savedPreset=s.Selected!;
+        await Send(1586,[2]);
+        check(Ack(1586) && store.FindCharacter(role.Id)!.StateJson==savedPreset.StateJson,"preset replay is idempotent");
+        foreach(var invalid in new byte[][]{[],[6],[0,1]})
+        {
+            await Send(1586,invalid);
+            check(!Ack(1586) && store.FindCharacter(role.Id)!.StateJson==savedPreset.StateJson,"invalid preset body leaves inventory untouched");
+        }
+        check(store.MoveAvatar(savedPreset,1,4,(uint)beltB,3,7,0,1)!=null,"equip second preset through ordinary inventory");
+        Refresh();
+        foreach(byte page in new byte[]{0,2,0})
+        {
+            await Send(1586,[page]);Refresh();
+            var expectedBelt=page==0?beltA:beltB;
+            check(Ack(1586) && CharStore.GetWornAvatars(s.Selected!).Single().ItemId==expectedBelt &&
+                CharStore.GetAvatarInventory(s.Selected!).Single().ItemId==(page==0?beltB:beltA) &&
+                Packets.AvatarPresets1585(s.Selected!)[0]==page &&
+                (page!=0 || CharStore.AvatarTints(s.Selected!)[65543].Color==15),"preset roundtrip restores gear and dyes after reload "+page);
+        }
+        Seed(root=>root["avatar_inventory"]=new JsonArray());
+        await Send(1586,[2]);
+        check(!Ack(1586) && CharStore.GetWornAvatars(store.FindCharacter(role.Id)!).Single().ItemId==beltA,
+            "missing inactive item never recreated from preview");
+        Seed(root=>{
+            var full=new JsonArray();
+            for(int j=0;j<=CharStore.LastAvatarSlot(s.Selected!);j++)full.Add(new JsonArray(j,beltB,3,900+j,1,7));
+            root["avatar_inventory"]=full;
+        });
+        var noRoom=s.Selected!;
+        await Send(1586,[1]);
+        check(!Ack(1586) && store.FindCharacter(role.Id)!.StateJson==noRoom.StateJson,"full inventory preserves active page and clothes");
+        var outfit=Enumerable.Range(0,8).Select(i=>(long)UniqueAvatarRules.Product(1,0,i,false)).ToArray();
+        Seed(root=>{
+            root.Remove("avatar_presets_v1");root.Remove("avatar_dyes");
+            var eq=new JsonArray();var wornSet=new JsonArray();
+            for(int j=0;j<outfit.Length;j++)
+            {
+                eq.Add(new JsonArray(j,outfit[j]));
+                wornSet.Add(new JsonArray(j,outfit[j],3,452+j,AvatarOptionRules.Default(outfit[j])));
+            }
+            root["equipment"]=eq;root["worn_avatars"]=wornSet;
+            var almostFull=new JsonArray();
+            for(int j=0;j<CharStore.LastAvatarSlot(s.Selected!)-5;j++)
+                almostFull.Add(new JsonArray(j,beltB,3,900+j,1,7));
+            root["avatar_inventory"]=almostFull;
+        });
+        var partial=s.Selected!;
+        await Send(1586,[1]);
+        check(!Ack(1586) && store.FindCharacter(role.Id)!.StateJson==partial.StateJson,
+            "eight-piece switch aborts atomically when only six bag positions are free");
+        Seed(root=>root["avatar_inventory"]=new JsonArray());
+        await Send(1586,[1]);Refresh();
+        check(Ack(1586) && CharStore.GetAvatarInventory(s.Selected!).Count==8 &&
+            CharStore.GetWornAvatars(s.Selected!).Count==0,"eight-piece page unequips as a single change");
+        memory.SetLength(0);
+        again.Selected=store.FindCharacter(role.Id)!;
+        await Invoke("SelectBurstAsync",memory,again);
+        check(Frames().Single(f=>f.Op==1585).Body is {Length:414} restored && restored[0]==1 && restored[7]==8,
+            "select restores active page and eight inactive preview records");
+        Refresh();
+        await Send(1586,[0]);Refresh();
+        check(Ack(1586) && CharStore.GetAvatarInventory(s.Selected!).Count==0 &&
+            CharStore.GetWornAvatars(s.Selected!).OrderBy(w=>w.Slot).Select(w=>w.ItemId).SequenceEqual(outfit),
+            "original eight-piece outfit can be restored after selection");
+        s.Selected=(CharRow)commit.Invoke(store,[s.Selected,preSwitch])!;
+        Refresh();
         Seed(root=>root["inventory"]=new JsonArray(new JsonArray(71,490022949,1)));
         var charge=new byte[19];charge[0]=71;BitConverter.GetBytes(294u).CopyTo(charge,7);
         await Send(507,charge);

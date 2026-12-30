@@ -262,8 +262,9 @@ public sealed partial class GameServer
         clock.ClassicReminder=batch.Revision;
         MarkClassicReply(stream,clock);
         await SendAsync(stream,s,1,1956,reply,"danjin-jar1956");
-        if(batch.Draws.Any(d=>d.Goods.Item is >=10150916 and <=10150919 || d.Item.Item is >=10150916 and <=10150919))
-            await ActivityFeedbackAsync(stream,s,"土罐 · 右键打开契约礼盒生效。晶之契约每份为3个1天礼盒，其余契约每盒3天。");
+        static bool ContractBox(long item)=>item is >=10088649 and <=10088651 or >=10150916 and <=10150919;
+        if(batch.Draws.Any(d=>ContractBox(d.Goods.Item) || ContractBox(d.Item.Item)))
+            await ActivityFeedbackAsync(stream,s,"土罐 · 右键使用契约礼盒，按原奖励时长生效。3天晶之契约拆为3个1天礼盒。");
     }
 
     private static byte GradeCode(string grade) => grade switch {"b"=>1,"a"=>2,"s"=>3,_=>0};

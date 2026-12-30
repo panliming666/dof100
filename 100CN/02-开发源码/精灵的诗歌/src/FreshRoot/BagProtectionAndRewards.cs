@@ -35,6 +35,7 @@ public sealed partial class CharStore
     // Native right click needs a booster, not the underlying CERA entitlement.
     internal static (long Box,int Units) JarContractBox(long item)=>item switch
     {
+        30=>(10088649,1),43=>(10088650,1),2660703=>(10088651,1),10000391=>(10150919,1),
         31=>(10150916,1),44=>(10150917,1),2660409=>(10150918,1),
         10000388=>(10150919,3), // the native crystal booster grants one day
         _=>(item,1)

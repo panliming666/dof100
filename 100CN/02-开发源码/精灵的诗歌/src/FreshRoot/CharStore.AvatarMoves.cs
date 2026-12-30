@@ -14,6 +14,16 @@ public sealed partial class CharStore
     internal AvatarMove? MoveAvatar(CharRow row, byte firstList, ushort first, uint firstCode,
         byte secondList, ushort second, uint secondCode, uint count)
     {
+        var plan=PlanAvatarMove(row,firstList,first,firstCode,secondList,second,secondCode,count);
+        if(plan==null)return null;
+        var saved=CommitCharacterState(row,plan.Row.StateJson);
+        return saved==null ? null : plan with { Row=saved };
+    }
+
+    // Preset changes stage all the ordinary equip/unequip operations before one commit.
+    private static AvatarMove? PlanAvatarMove(CharRow row, byte firstList, ushort first, uint firstCode,
+        byte secondList, ushort second, uint secondCode, uint count)
+    {
         if (count > 1 || first == ushort.MaxValue) return null;
         var bag = GetAvatarInventory(row);
         if (bag.Select(a => a.Slot).Distinct().Count() != bag.Count) return null;
@@ -118,7 +128,6 @@ public sealed partial class CharStore
         if (bag.Select(i => i.Slot).Distinct().Count() != bag.Count ||
             !GetAvatarInventory(row with { StateJson = state }).OrderBy(i => i.Slot)
                 .SequenceEqual(bag.OrderBy(i => i.Slot))) return null;
-        var saved = CommitCharacterState(row, state);
-        return saved == null ? null : new(saved, moved, (ushort)destination, firstList != secondList, changed);
+        return new(row with { StateJson=state }, moved, (ushort)destination, firstList != secondList, changed);
     }
 }

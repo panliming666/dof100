@@ -2656,6 +2656,7 @@ public sealed partial class GameServer
             await SpeakToPriestAsync(stream,s,remote,body);
             break;
         case 272: await HandlePetBeadAsync(stream,s,body);break;
+        case 1586: await SwitchAvatarPresetAsync(stream,s,body);break;
         case 1956: await HandleDanjinJarAsync(stream,s,body);break;
         case 1724: await SelectRosterImageAsync(stream,s,body);break;
         case 1786: await HandleBeastAsync(stream,s,body);break;
