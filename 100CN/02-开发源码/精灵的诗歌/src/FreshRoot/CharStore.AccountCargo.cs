@@ -47,11 +47,19 @@ public sealed partial class GameServer {
   if(row==null){await SendAsync(stream,s,1,306,Packets.Fail(20),"account-cargo-upgrade-rejected306");return;}
   ApplyTicketRow(s,row);await SendAsync(stream,s,1,306,new byte[]{1},"account-cargo-upgraded306");await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");
  }
+ // CN100 N13 sets the absolute capacity but does not relayout an open vault.
+ // The native C306 handler advances the displayed tier and rebuilds its controls.
+ // Send it before N13, never after, to avoid moving the button one extra tier.
+ private async System.Threading.Tasks.Task PublishCashCargoExpansionAsync(System.IO.Stream stream,GameSession s)
+ {
+  await SendAsync(stream,s,1,306,new byte[]{1},"account-cargo-cash-layout306");
+  await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");
+ }
  private async System.Threading.Tasks.Task<bool> BuyAccountCargoAsync(System.IO.Stream stream,GameSession s,uint sale,int count,CashShopCatalog.Offer offer){
   if(Array.IndexOf(CharStore.AccountCargoSales,sale)<0)return false;
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&count==1?_store.BuyAccountCargo(s.Selected,sale,offer.Cera):null;
   if(row==null){await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,sale),"account-cargo-cash-rejected");return true;}
-  ApplyTicketRow(s,row);await SendAsync(stream,s,1,64,Packets.CashShopPurchased(sale,0,0),"account-cargo-cash-accepted");await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(row)),"account-cargo-cera");await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");return true;
+  ApplyTicketRow(s,row);await SendAsync(stream,s,1,64,Packets.CashShopPurchased(sale,0,0),"account-cargo-cash-accepted");await SendAsync(stream,s,0,53,Packets.CeraWallet53(CharStore.GetCera(row)),"account-cargo-cera");await PublishCashCargoExpansionAsync(stream,s);return true;
  }
 
 }

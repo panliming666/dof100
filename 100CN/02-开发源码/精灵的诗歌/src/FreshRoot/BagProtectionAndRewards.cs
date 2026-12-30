@@ -32,7 +32,42 @@ public sealed partial class CharStore
     internal CharRow? RepairMythLight(CharRow row) =>
         PlanMythLight(row) is {} state ? CommitCharacterState(row,state) : null;
 
-    internal static bool IsJarContract(long item)=>item is 31 or 44 or 2660409 or 10000388;
+    // Native right click needs a booster, not the underlying CERA entitlement.
+    internal static (long Box,int Units) JarContractBox(long item)=>item switch
+    {
+        31=>(10150916,1),44=>(10150917,1),2660409=>(10150918,1),
+        10000388=>(10150919,3), // the native crystal booster grants one day
+        _=>(item,1)
+    };
+    internal static bool IsJarContract(long item)=>JarContractBox(item).Box!=item;
+
+    internal static string? PlanJarContracts(CharRow row)
+    {
+        var bag=GetInventory(row);
+        if(!bag.Any(i=>IsJarContract(i.ItemId)))return null;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        bool changed=false;
+        for(int i=0;i<bag.Count;i++)
+        {
+            var (slot,item,count)=bag[i];
+            var (box,units)=JarContractBox(item);
+            if(box==item || count<=0 || count>StackCapacity(box)/units ||
+               bag.Count(x=>x.Slot==slot)!=1 || !AllowedBagPosition(row,item,slot) ||
+               !AllowedBagPosition(row,box,slot) || LockedForCraft(root,slot,false))continue;
+            if(root[PositionProtection] is JsonObject pins && pins[slot.ToString()]!=null)
+            {
+                if(pins[slot.ToString()] is not JsonValue pin || !pin.TryGetValue<long>(out var id) || id!=item)continue;
+                pins[slot.ToString()]=box;
+            }
+            else if(root[PositionProtection]!=null && root[PositionProtection] is not JsonObject)continue;
+            bag[i]=(slot,box,count*units);
+            changed=true;
+        }
+        return changed ? WriteReceivedItems(row,root.ToJsonString(),bag) : null;
+    }
+
+    internal CharRow? NormalizeJarContracts(CharRow row)=>
+        PlanJarContracts(row) is {} state ? CommitCharacterState(row,state) : null;
 
     internal CharRow? UseJarContract(CharRow row,ushort slot,long item)
     {
@@ -136,10 +171,8 @@ public sealed partial class GameServer
     // Normal town chat offers explicit one-item redemption of existing stock.
     private async Task<bool> TryJarContractChatAsync(Stream stream,GameSession s,byte[] body)
     {
-        if(body.Length!=23 || body[0] is not (2 or 3) || s.Phase!="Town" ||
-           s.Selected is not {} before || !CurrentPlayer(s))return false;
-        int offset=7;
-        if(!NativeSocialText.Read(body,ref offset,12,out var text) || offset!=body.Length)return false;
+        if(s.Phase!="Town" || s.Selected is not {} before || !CurrentPlayer(s) ||
+           NativeChat.Read(body) is not {Mode:0 or 2 or 3,Text:var text})return false;
         long item=text switch {
             "使用霸王契约"=>31, "使用达人契约"=>44, "使用成长契约"=>2660409, "使用晶之契约"=>10000388, _=>0
         };
@@ -200,6 +233,16 @@ public sealed partial class GameServer
         ApplyTicketRow(s,after);
         await SendAsync(stream,s,1,op,ProtectionReply(slot,body[0]),"bag-protection");
         if(op is 267 or 268)await SendAsync(stream,s,0,251,ProtectionState(slot,op==267),"equipment-lock251");
+    }
+
+    private async Task PublishMovedPinsAsync(GameSession viewer,byte list,ushort a,ushort b,JsonObject? pins)
+    {
+        bool first=pins?[(131072+a).ToString()]!=null,second=pins?[(131072+b).ToString()]!=null;
+        if(!first && !second)return;
+        if(!first || !second)
+            await SendToSessionAsync(viewer,1,706,ProtectionReply(first?b:a,list),"cargo-pin-moved706");
+        if(first)await SendToSessionAsync(viewer,1,705,ProtectionReply(a,list),"cargo-pin-moved705");
+        if(second)await SendToSessionAsync(viewer,1,705,ProtectionReply(b,list),"cargo-pin-moved705");
     }
 
     private async Task ReplayCargoPinsAsync(Stream stream,GameSession s,byte list,JsonObject pins,

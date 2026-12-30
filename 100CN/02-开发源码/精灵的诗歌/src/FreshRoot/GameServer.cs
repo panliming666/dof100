@@ -782,6 +782,7 @@ public sealed partial class GameServer
         {
             ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
             if(_store.RepairMythLight(s.Selected) is {} normalized)ApplyTicketRow(s,normalized);
+            if(_store.NormalizeJarContracts(s.Selected) is {} boxed)ApplyTicketRow(s,boxed);
         }
         await RefreshDailyFatigueAsync(stream,s);
 		// Client clears EventMgr+0x38 (0x0325B78B -> 0x033B3C30) on channel switch and skips op8,
@@ -806,7 +807,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_2.ToArray(), "select-344-2");
 		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_3.ToArray(), "select-344-3");
 		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_4.ToArray(), "select-344-4");
-		await SendAsync(stream, s, 0, 1585, S100LogBytes.Select1585.ToArray(), "select-1585");
+		await SendAsync(stream, s, 0, 1585, Packets.AvatarPresets1585(s.Selected), "select-1585");
 		await SendAsync(stream, s, 0, 362, S100LogBytes.Select362.ToArray(), "select-362");
 		await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "select-op1-28");
 		await SendAsync(stream, s, 0, 105, new byte[1], "select-105");
@@ -944,9 +945,7 @@ public sealed partial class GameServer
 	// code meaning was not found in the decompile).
 	// Adventure shop slot tickets use the same PVF cooldown on C44 and C507.
 	// A repeat after successful completion must not consume another ticket.
-	private const string PresetUnavailable="装扮预设橱窗扩展暂未开放，扩展券已保留。";
-
-    private async Task HandleUseTicketAsync(Stream stream, GameSession s, byte[] body)
+	private async Task HandleUseTicketAsync(Stream stream, GameSession s, byte[] body)
 	{
 		if (!CurrentPlayer(s)) { _log.Write("DIAG ticket507-unauth"); return; }
 		if (body.Length != 19) { _log.Write($"DIAG ticket507-badbody len={body.Length}"); return; }
@@ -965,13 +964,8 @@ public sealed partial class GameServer
         if(await HandleBattlePassContractAsync(stream,s,body))return;
         if(BitConverter.ToUInt32(body,7)==220)
         {
-            ushort presetSlot=BitConverter.ToUInt16(body,0);
-            if(CharStore.GetInventory(s.Selected).Any(i=>i.Slot==presetSlot && i.ItemId==490704493))
-            {
-                await SendTicket507FailAsync(stream,s,presetSlot,220);
-                await ActivityFeedbackAsync(stream,s,PresetUnavailable);
-                return;
-            }
+            await UsePresetVoucherAsync(stream,s,BitConverter.ToUInt16(body,0),body,true);
+            return;
         }
         if(BitConverter.ToUInt32(body,7)==294)
         {
@@ -1377,7 +1371,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 19, Packets.MoveItemspaceFail(2, srcListOrig, dstListOrig, num), "fail-op19-nochar");
 			return;
 		}
-		if(srcList==12||dstList==12){await HandleAccountCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num);return;}
+		if(srcList==12||dstList==12){await HandleAccountCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num,value);return;}
         if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num,value);return;}
         MoveOutcome outcome;
         if(srcList==38||dstList==38){outcome=MoveMedalItemspace(s,srcList,srcSlot,dstList,num3,num2,num);}
@@ -1659,10 +1653,9 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 44, Packets.Fail(20), "use-stackable-mismatch44");
 			return;
 		}
-        if(item.ItemId==490704493)
+        if(item.ItemId==CharStore.PresetVoucher)
         {
-            await SendAsync(stream,s,1,44,Packets.Fail(20),"preset-unavailable44");
-            await ActivityFeedbackAsync(stream,s,PresetUnavailable);
+            await UsePresetVoucherAsync(stream,s,slot,body,false);
             return;
         }
         if(CharStore.IsJarContract(item.ItemId))

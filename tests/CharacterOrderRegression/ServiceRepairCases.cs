@@ -104,11 +104,80 @@ internal static class ServiceRepairCases
         void Sql(string sql){using var db=new MySqlConnection(MySqlNativeStorage.Connection(cfg));db.Open();using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
         Seed(root=>{root["tutorial_finished"]=true;root["gold"]=10000;root["cera"]=10000;root["expert_job"]=new JsonObject{["id"]=3,["level"]=1,["exp"]=0,["machine_level"]=1,["durability"]=300};});
         var preJar=s.Selected!.StateJson;
+        Seed(root=>{
+            root["inventory"]=new JsonArray(new JsonArray(65,31,2),new JsonArray(66,44,1),
+                new JsonArray(67,2660409,1),new JsonArray(68,10000388,2),new JsonArray(69,10000388,1));
+            root["sort_lock"]=new JsonObject{["68"]=10000388};
+            root["inventory_locks"]=new JsonObject{["69"]=10000388};
+        });
+        var unboxed=s.Selected!;
+        check(store.NormalizeJarContracts(unboxed)!=null && store.NormalizeJarContracts(unboxed)==null,"old contract conversion compares original row");
+        Refresh();
+        var converted=CharStore.GetInventory(s.Selected!).OrderBy(x=>x.Slot).ToArray();
+        check(converted.SequenceEqual(new (int,long,long)[]{(65,10150916,2),(66,10150917,1),(67,10150918,1),
+            (68,10150919,6),(69,10000388,1)}) && CharStore.PlanJarContracts(s.Selected!)==null &&
+            JsonNode.Parse(s.Selected!.StateJson)!["sort_lock"]!["68"]!.GetValue<long>()==10150919,
+            "legacy boosters preserve quantities, position pins and safety locks across reload");
+        s.Selected=(CharRow)commit.Invoke(store,[s.Selected,preJar])!;
+        Refresh();
+        foreach(var (box,benefit,n) in new[]{(10150916,31,1),(10150917,44,1),(10150918,2660409,1),(10150919,10000391,3)})
+        {
+            var drop=GameServer.BoxJarContract(new FestivalRules.Loot(box==10150919?10000388:benefit,1,5000));
+            check(drop.Item==box && drop.Count==n && drop.Weight==5000 &&
+                CharStore.TryPlaceJarReward(new(s.Selected!,s.Selected!),drop.Item,drop.Count)!=null,
+                "native booster fits bag without changing draw weight "+box);
+            var premium=PremiumContracts.Rules[benefit];
+            var baseline=Math.Max(DateTimeOffset.UtcNow.ToUnixTimeSeconds(),store.PremiumExpirations(account).GetValueOrDefault(premium.Type));
+            Seed(root=>root["inventory"]=new JsonArray(new JsonArray(65,box,n)));
+            await Send(160,[65,0,(byte)n,0,0,0,0,0]);
+            check(Ack(160) && CharStore.GetInventory(store.FindCharacter(role.Id)!).Count==0 &&
+                  store.PremiumExpirations(account).GetValueOrDefault(premium.Type)>=baseline+259200,
+                  "right click booster credits three days once "+box);
+            long until=store.PremiumExpirations(account)[premium.Type];
+            await Send(160,[65,0,(byte)n,0,0,0,0,0]);
+            check(!Ack(160)&&store.PremiumExpirations(account)[premium.Type]==until,"empty booster slot replay "+box);
+        }
         Seed(root=>root["inventory"]=new JsonArray(new JsonArray(71,490704493,1)));
         var preset=new byte[19];preset[0]=71;BitConverter.GetBytes(220u).CopyTo(preset,7);
+        check(Packets.AvatarPresets1585(s.Selected!).SequenceEqual(S100LogBytes.Select1585),"stock N1585 two empty presets");
+        preset[11]=1;
         await Send(507,preset);
         check(!Ack(507) && CharStore.GetInventory(store.FindCharacter(role.Id)!).Single()==(71,490704493L,1L),
-            "unsupported preset expansion responds and retains the voucher");
+            "malformed preset action retains voucher");
+        preset[11]=0;
+        await Send(507,preset);
+        Refresh();
+        check(Ack(507) && Frames().Any(f=>f.Op==14) &&
+            Frames().Single(f=>f.Op==1585).Body.SequenceEqual(Convert.FromHexString("0003000000000000010000000000020000000000")) &&
+            CharStore.AvatarPresetSlots(s.Selected!)==3 && CharStore.GetInventory(s.Selected!).Count==0,
+            "one voucher grants exactly one persisted preset and pushes N1585");
+        await Send(507,preset);
+        check(!Ack(507) && !Frames().Any(f=>f.Op==1585),"replay cannot grant a second preset");
+        Seed(root=>root["inventory"]=new JsonArray(new JsonArray(71,490704493,4)));
+        long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        check(store.ExpandAvatarPreset(s.Selected!,71,now-500,out _)==null,"preset cooldown across reload");
+        var usePreset=new byte[15];usePreset[0]=71;usePreset[3]=1;BitConverter.GetBytes(490704493u).CopyTo(usePreset,7);
+        Seed(root=>root.Remove("avatar_preset_ready_ms"));
+        await Send(44,usePreset);
+        Refresh();
+        check(Ack(44) && CharStore.AvatarPresetSlots(s.Selected!)==4 && CharStore.GetInventory(s.Selected!).Single().Count==3,
+            "alternate preset use shares the same persisted counter");
+        for(int i=1;i<=2;i++)
+        {
+            var prior=s.Selected!;
+            check(store.ExpandAvatarPreset(prior,71,now+10000*i,out _)!=null &&
+                store.ExpandAvatarPreset(prior,71,now+10000*i,out _)==null,"stale preset write rejected "+i);
+            Refresh();
+        }
+        await Send(507,preset);
+        check(!Ack(507) && CharStore.GetInventory(store.FindCharacter(role.Id)!).Single().Count==1 &&
+            CharStore.AvatarPresetSlots(s.Selected!)==6 && !Frames().Any(f=>f.Op==1585),"preset limit six retains spare voucher");
+        memory.SetLength(0);
+        var again=new GameSession{Authed=true,Account=account,Selected=store.FindCharacter(role.Id)!,Roster=store.ListCharacters(account),
+            Stream=memory,Phase="CharacterList",GamePort=cfg.GamePort};
+        await Invoke("SelectBurstAsync",memory,again);
+        check(Frames().Single(f=>f.Op==1585).Body is {Length:38} slots && slots[1]==6 && slots[32]==5,
+            "fresh selection restores all six preset slots");
         Seed(root=>root["inventory"]=new JsonArray(new JsonArray(71,490022949,1)));
         var charge=new byte[19];charge[0]=71;BitConverter.GetBytes(294u).CopyTo(charge,7);
         await Send(507,charge);
@@ -175,7 +244,14 @@ internal static class ServiceRepairCases
         s.Selected=store.CreateAccountCargo(s.Selected!)!;Refresh();
         s.Selected=store.UpgradeAccountCargo(s.Selected!)!;Refresh();
         check(store.AccountCargoCapacity(account)==8,"open synthetic shared cargo");
-        s.Selected=store.BuyAccountCargo(s.Selected!,100534,100)!;Refresh();
+        memory.SetLength(0);
+        await Invoke("BuyAccountCargoAsync",memory,s,100534u,1,new CashShopCatalog.Offer(0,1,100));
+        Refresh();
+        var layoutFrames=Frames();
+        int resize=layoutFrames.FindIndex(x=>x.Class==1&&x.Op==306&&x.Body.SequenceEqual(new byte[]{1}));
+        check(resize>0 && layoutFrames[0].Op==64 && layoutFrames.Count(x=>x.Op==306)==1 &&
+            layoutFrames.FindIndex(x=>x.Class==0&&x.Op==13&&x.Body[0]==12&&BitConverter.ToUInt16(x.Body,1)==16)>resize,
+            "paid account upgrade relayout precedes absolute slot count");
         check(store.AccountCargoCapacity(account)==16,"expand synthetic shared cargo to 16");
         await Send(705,[2,0,0]);
         check(Ack(705),"personal first pin before shared move");
@@ -184,6 +260,35 @@ internal static class ServiceRepairCases
         check(Ack(705) && Frames().Any(f=>f.Op==705 && f.Body[1]==12) &&
             CharStore.LockedInBag(CharStore.AccountCargoVirtual(s.Selected!,store.AccountCargoSnapshot(account)),131072),
             "shared pin persisted on list 12");
+        static byte[] Drag(byte list,ushort empty,ushort occupied,uint id)
+        {
+            var drag=new byte[28];drag[0]=drag[11]=list;
+            BitConverter.GetBytes(empty).CopyTo(drag,1);
+            BitConverter.GetBytes(occupied).CopyTo(drag,12);
+            BitConverter.GetBytes(id).CopyTo(drag,14);
+            BitConverter.GetBytes(uint.MaxValue).CopyTo(drag,22);
+            return drag;
+        }
+        await Send(19,Drag(12,15,0,490710858));
+        var sharedAfter=CharStore.AccountCargoVirtual(store.FindCharacter(role.Id)!,store.AccountCargoSnapshot(account));
+        check(Ack(19) && Frames().Any(f=>f.Op==705&&f.Body[1]==12&&f.Body[2]==15) &&
+            CharStore.GetPersonalCargo(sharedAfter).Single()==(15,490710858,1) &&
+            CharStore.LockedInBag(sharedAfter,131087) && !CharStore.LockedInBag(sharedAfter,131072) &&
+            CharStore.LockedInBag(s.Selected!,131072),"account reverse drag moves sort pin, preserves personal vault");
+        await Send(19,Drag(12,15,0,490710858));
+        check(!Ack(19),"account replay of old source refused");
+        await Send(19,Drag(12,16,15,490710858));
+        check(!Ack(19),"account out-of-range destination refused");
+        s.Selected=store.SortAccountCargo(s.Selected!,0);Refresh();
+        check(CharStore.GetPersonalCargo(CharStore.AccountCargoVirtual(s.Selected!,store.AccountCargoSnapshot(account))).Single().Slot==15,
+            "account manual pin survives sort and reload");
+        await Send(19,Drag(12,0,15,490710858));
+        check(Ack(19),"shared pinned drag back to slot zero");
+        await Send(19,Drag(2,5,0,100180675));
+        check(Ack(19) && CharStore.LockedInBag(s.Selected!,131077) && !CharStore.LockedInBag(s.Selected!,131072),
+            "personal pin follows manual drag");
+        await Send(19,Drag(2,0,5,100180675));
+        check(Ack(19),"personal pinned drag back to zero");
         await Send(706,[12,0,0]);
         check(Ack(706) && CharStore.LockedInBag(s.Selected!,131072) &&
             !CharStore.LockedInBag(CharStore.AccountCargoVirtual(s.Selected!,store.AccountCargoSnapshot(account)),131072),
@@ -192,6 +297,15 @@ internal static class ServiceRepairCases
         var firstCargo=store.MoveAccountCargo(s.Selected!,false,0,65,1,490710858);
         check(firstCargo.Row!=null && CharStore.GetInventory(firstCargo.Row).Contains((65,490710858L,1L)),
             "shared cargo first slot withdraw after 16-slot expansion and reload");
+        store.AddInventoryItem(account,role.Id,3037,8000);Refresh();
+        await Send(306,[]);
+        await Send(306,[]);
+        check(Ack(306) && store.AccountCargoCapacity(account)==32,"material upgrades stop at 32");
+        memory.SetLength(0);
+        await Invoke("BuyAccountCargoAsync",memory,s,102045u,1,new CashShopCatalog.Offer(0,1,100));
+        check(store.AccountCargoCapacity(account)==40 && Frames().Any(x=>x.Op==306) &&
+            Frames().Any(x=>x.Op==13 && x.Body[0]==12 && BitConverter.ToUInt16(x.Body,1)==40),
+            "32 to 40 cash expansion redraws the open account vault");
         Refresh();
         Seed(root=>{
             root["inventory"]=new JsonArray(new JsonArray(65,490710143,1),new JsonArray(66,490710144,1),new JsonArray(67,490710145,1));

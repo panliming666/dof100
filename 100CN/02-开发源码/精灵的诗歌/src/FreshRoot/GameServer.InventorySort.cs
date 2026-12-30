@@ -87,7 +87,21 @@ public sealed partial class CharStore {
  // An empty source is valid for reverse drags. Validate both ends before moving metadata.
  internal CharRow SwapCargoSlots(CharRow row,int a,int b,uint left,uint right,uint count)
  {
-  int capacity=GetCargoCapacity(row);
+  var plan=PlanCargoSwap(row,GetCargoCapacity(row),a,b,left,right,count);
+  return plan==null ? null : CommitCharacterState(row,plan);
+ }
+ internal CharRow SwapAccountCargoSlots(CharRow row,int a,int b,uint left,uint right,uint count)
+ {
+  var snapshot=AccountCargoSnapshot(row.AccountId);
+  int capacity=snapshot["Capacity"]?.GetValue<int>()??0;
+  if(capacity<=0 || snapshot["Items"] is not JsonArray items)return null;
+  var projected=AccountCargoVirtual(row,snapshot);
+  if(GetPersonalCargo(projected).Count!=items.Count)return null;
+  var plan=PlanCargoSwap(projected,capacity,a,b,left,right,count);
+  return plan==null ? null : FinishAccountCargoPlan(row,snapshot,(plan,b)).Row;
+ }
+ internal static string PlanCargoSwap(CharRow row,int capacity,int a,int b,uint left,uint right,uint count)
+ {
   if(a==b || a<0 || a>=capacity || b<0 || b>=capacity)return null;
   var items=GetPersonalCargo(row);
   if(items.Any(i=>i.Slot<0||i.Slot>=capacity||i.Count<=0) ||
@@ -97,12 +111,23 @@ public sealed partial class CharStore {
   if(src.ItemId!=(left==uint.MaxValue?0:left) || dst.ItemId!=(right==uint.MaxValue?0:right) ||
      src.ItemId==0&&dst.ItemId==0 || count!=0&&count!=src.Count)return null;
   var root=JsonNode.Parse(row.StateJson).AsObject();
-  if(LockedForCraft(root,131072+a)||LockedForCraft(root,131072+b))return null;
+  // A sort pin follows the item during an explicit drag. Safety locks still block both ends.
+  if(LockedForCraft(root,131072+a,false)||LockedForCraft(root,131072+b,false))return null;
+  if(root[PositionProtection]!=null)
+  {
+   if(root[PositionProtection] is not JsonObject pins)return null;
+   string from=(131072+a).ToString(),to=(131072+b).ToString();
+   bool Pinned(string key,long id)=>id!=0 && pins[key] is JsonValue v && v.TryGetValue<long>(out var value) && value==id;
+   bool pinA=Pinned(from,src.ItemId),pinB=Pinned(to,dst.ItemId);
+   pins.Remove(from);pins.Remove(to);
+   if(pinA)pins[to]=src.ItemId;
+   if(pinB)pins[from]=dst.ItemId;
+  }
   int Swap(int slot)=>slot==a?b:slot==b?a:slot;
   var map=items.ToDictionary(i=>131072+i.Slot,i=>131072+Swap(i.Slot));
   root["personal_cargo_items"]=new JsonArray(items.Select(i=>(JsonNode)new JsonArray(Swap(i.Slot),i.ItemId,i.Count)).ToArray());
   if(!MoveSortedAttributes(row,root,map))return null;
-  return CommitCharacterState(row,MoveAdventureTimes(row,root.ToJsonString(),map));
+  return MoveAdventureTimes(row,root.ToJsonString(),map);
  }
 
  public CharRow SortPersonalCargo(CharRow expected,uint order){

@@ -36,6 +36,13 @@ internal static class December30Cases
                   "cargo pin reply and equipment separation "+list);
         var storage=row with {StateJson="""{"personal_cargo_items":[[0,100180675,1],[4,3027,1]]}"""};
         var pinned=storage with {StateJson=CharStore.PlanCargoPin(storage,705,0,8)!};
+        var swapped=pinned with {StateJson=CharStore.PlanCargoSwap(pinned,8,0,4,100180675,3027,1)!};
+        check(CharStore.GetPersonalCargo(swapped).Contains((4,100180675L,1L)) && CharStore.LockedInBag(swapped,131076) &&
+            CharStore.GetPersonalCargo(swapped).Contains((0,3027L,1L)),"two occupied cargo slots exchange with pin");
+        var safe=JsonNode.Parse(pinned.StateJson)!.AsObject();
+        safe["equipment_lock"]=new JsonObject{["131072"]=100180675};
+        check(CharStore.PlanCargoSwap(pinned with {StateJson=safe.ToJsonString()},8,0,4,100180675,3027,1)==null,
+            "manual cargo drag still respects equipment lock");
         var sorted=pinned with {StateJson=CharStore.PlanCargoSort(pinned,8)};
         check(CharStore.GetPersonalCargo(sorted).Contains((0,100180675L,1L)) &&
             CharStore.GetPersonalCargo(sorted).Contains((1,3027L,1L)) &&

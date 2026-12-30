@@ -108,7 +108,22 @@ public static partial class Packets {
  }
 }
 public sealed partial class GameServer {
- private async Task HandleAccountCargoMoveAsync(Stream stream,GameSession s,byte source,ushort sourceSlot,byte destination,ushort target,uint count,uint item){
+ private async Task HandleAccountCargoMoveAsync(Stream stream,GameSession s,byte source,ushort sourceSlot,byte destination,ushort target,uint count,uint item,uint destinationItem){
+  if(source==12 && destination==12)
+  {
+   var saved=CurrentPlayer(s)&&s.Phase=="Town"
+       ? _store.SwapAccountCargoSlots(s.Selected,sourceSlot,target,item,destinationItem,count) : null;
+   if(saved==null){await SendAsync(stream,s,1,19,Packets.MoveItemspaceFail(2,12,12,item),"account-cargo-swap-rejected19");return;}
+   ApplyTicketRow(s,saved);
+   await SendAsync(stream,s,1,19,Packets.MoveItemspaceAck(12,sourceSlot,count,12,target),"account-cargo-swap19");
+   var snapshot=_store.AccountCargoSnapshot(s.Account);
+   foreach(var viewer in _online.Values.Where(v=>CurrentPlayer(v)&&v.Account==s.Account&&v.Phase=="Town").Distinct().ToArray())
+   {
+    await SendToSessionAsync(viewer,0,13,Packets.AccountCargoItems13(viewer.Selected,snapshot),"account-cargo-shared13");
+    await PublishMovedPinsAsync(viewer,12,sourceSlot,target,snapshot["Attributes"]?[CharStore.PositionProtection] as JsonObject);
+   }
+   return;
+  }
   var before=s.Selected;
   var moved=CurrentPlayer(s)&&s.Phase=="Town"&&(source==0&&destination==12||source==12&&destination==0)?_store.MoveAccountCargo(s.Selected,source==0,sourceSlot,target,count,item):(Row:(CharRow)null,Slot:0);
   if(moved.Row==null){await SendAsync(stream,s,1,19,Packets.MoveItemspaceFail(2,source,destination,item),"account-cargo-move-rejected19");

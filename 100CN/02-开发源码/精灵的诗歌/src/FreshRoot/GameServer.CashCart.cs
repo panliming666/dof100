@@ -62,7 +62,7 @@ public sealed partial class GameServer
         if(request.Lines.Any(line=>CashShopCatalog.TryGet(line.Product,out var offer)&&offer!=null&&
             (offer.Item==BattlePassCatalog.Value.Certificate||offer.Item==BattlePassCatalog.Value.Package)))
             await SendBattlePassProjectionAsync(stream,sender,_store.GetBattlePass(saved.AccountId));
-        if(accountCargoBefore!=_store.AccountCargoCapacity(before.AccountId))await SendAsync(stream,sender,0,13,AccountCargo13(sender),"native-cart-account-cargo13");
+        if(_store.AccountCargoCapacity(before.AccountId)>accountCargoBefore)await PublishCashCargoExpansionAsync(stream,sender);
         if(CharStore.CurrentNameTag(before)!=CharStore.CurrentNameTag(saved)) {
             await SendAsync(stream,sender,0,2,UserInfo637For(sender,2),"native-cart-name-tag-scene");
             await SendAsync(stream,sender,0,2,TownUserInfo549For(sender),"native-cart-name-tag-actor");await NotifyBeastPeersAsync(sender);

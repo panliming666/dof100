@@ -74,6 +74,11 @@ public sealed partial class GameServer
 
     // 490711015 的新幸运盒与 615 商店不同。每只罐的商品和分级奖励各抽一次。
     private sealed record LuckyResult(string Grade,FestivalRules.Loot Goods,FestivalRules.Loot Item);
+    internal static FestivalRules.Loot BoxJarContract(FestivalRules.Loot draw)
+    {
+        var (box,units)=CharStore.JarContractBox(draw.Item);
+        return box==draw.Item ? draw : draw with {Item=box,Count=checked(draw.Count*units)};
+    }
     private static LuckyResult[] RollClassicJars(int count)
     {
         if (count is not (1 or 10)) return [];
@@ -81,8 +86,8 @@ public sealed partial class GameServer
         for (int i=0; i<count; i++)
         {
             var grade=WeightedFestival(FestivalRules.Lucky,x=>x.Weight);
-            results[i]=new(grade.Name,WeightedFestival(FestivalRules.Goods,x=>x.Weight),
-                WeightedFestival(grade.Items,x=>x.Weight));
+            results[i]=new(grade.Name,BoxJarContract(WeightedFestival(FestivalRules.Goods,x=>x.Weight)),
+                BoxJarContract(WeightedFestival(grade.Items,x=>x.Weight)));
         }
         return results;
     }

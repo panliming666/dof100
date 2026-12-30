@@ -16,6 +16,7 @@ public sealed partial class GameServer {
    ApplyTicketRow(s,saved);
    await SendAsync(stream,s,1,19,Packets.MoveItemspaceAck(2,sourceSlot,count,2,destinationSlot),"cargo-swap19");
    await SendAsync(stream,s,0,13,Packets.PersonalCargo13(saved),"personal-cargo13");
+   await PublishMovedPinsAsync(s,2,sourceSlot,destinationSlot,System.Text.Json.Nodes.JsonNode.Parse(saved.StateJson)?[CharStore.PositionProtection] as System.Text.Json.Nodes.JsonObject);
    return;
   }
   var before=s.Selected;
