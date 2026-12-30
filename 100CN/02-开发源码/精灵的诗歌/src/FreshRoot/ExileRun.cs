@@ -15,6 +15,13 @@ public sealed class ExileRun
     public const ushort ModeNormal = 0;
     public const ushort ModeGuide = 2;
     public const ushort ModeSolo = 6;
+    // CN100 etc/dungeonetc/antievilinfo.etc, dungeon 100000377, channel kind 72.
+    public static int RequiredFame(ushort mode) => mode switch
+    {
+        ModeNormal or ModeSolo => 9885,
+        ModeGuide => 6904,
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
+    };
     public const int DailyCap = 1;
     public const int WeeklyCap = 2;
     public const int WeeklyBossRewardCap = 1;

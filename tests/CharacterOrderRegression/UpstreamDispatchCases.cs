@@ -103,9 +103,13 @@ internal static class UpstreamDispatchCases
         await NoProfile(inspect,"departed target does not expose cached information");
         viewer.GamePort=oculus.Port;viewer.IsLoopback=false;viewer.Town=81;viewer.Area=1;
         var eyeState=System.Text.Json.Nodes.JsonNode.Parse(viewer.Selected!.StateJson)!.AsObject();
-        eyeState["completed_quests"]=new System.Text.Json.Nodes.JsonArray(12167,6229);
+        eyeState["completed_quests"]=new System.Text.Json.Nodes.JsonArray();
         var save=typeof(CharStore).GetMethod("CommitCharacterState",BindingFlags.Instance|BindingFlags.NonPublic,
             null,[typeof(CharRow),typeof(string)],null)!;
+        viewer.Selected=(CharRow)save.Invoke(store,[viewer.Selected,eyeState.ToJsonString()])!;
+        check(Packets.Roster([viewer.Selected])[^27]==0,
+            "Oculus roster does not grant an unmet prerequisite");
+        eyeState["completed_quests"]=new System.Text.Json.Nodes.JsonArray(12167);
         viewer.Selected=(CharRow)save.Invoke(store,[viewer.Selected,eyeState.ToJsonString()])!;
         viewer.SpecialPartyMode=3;viewer.LastOculusCounts=[1];viewer.OculusMovieDone=true;
         var before=CharStore.GetCompletedQuests(viewer.Selected!);
@@ -114,8 +118,8 @@ internal static class UpstreamDispatchCases
         // Wire transforms N1 in transit. Assert ordering on frames, identity on the logical endpoint.
         int channel=back.FindIndex(f=>f.Class==0&&f.Op==1&&f.Body.Length==28);
         int ack=back.FindIndex(f=>f.Class==1&&f.Op==7);
-        // One character: 10-byte trailer, 68-byte tail, Oculus at tail +54.
-        check(back.Single(f=>f.Op==2&&f.Body[0]==2).Body[^24]==1,
+        // One character: 10-byte trailer, 68-byte tail, Oculus at tail +51.
+        check(back.Single(f=>f.Op==2&&f.Body[0]==2).Body[^29..^19].SequenceEqual(new byte[]{0,0,1,0,0,0,0,0,0,0}),
             "C7 returns the completed Oculus prerequisite before the next C4");
         check(ack>=0 && channel>ack &&
             table.TryGetChannelByPort(viewer.GamePort,out var group,out var number) && group==99 && number==lobby.Def.Id &&
@@ -123,26 +127,111 @@ internal static class UpstreamDispatchCases
             viewer.Selected==null && viewer.SpecialPartyMode==0 && viewer.LastOculusCounts==null &&
             !viewer.OculusMovieDone,"remote Oculus C7 sends lobby identity before the roster and clears transient state");
         await Send(viewer,8,[255,255,2]);
-        check(Frames(viewer).Any(f=>f.Op==2&&f.Body[0]==2&&f.Body[^24]==1),
+        check(Frames(viewer).Any(f=>f.Op==2&&f.Body[0]==2&&f.Body[^27]==1),
             "native C8 refresh retains the Oculus flag even after the logical channel changed");
         await Send(viewer,4,[0,0]);
         check(Frames(viewer).Any(f=>f.Class==1&&f.Op==4&&f.Body[0]==1) && viewer.Selected!=null &&
             viewer.Town==38&&viewer.Area==1 && CharStore.GetCompletedQuests(viewer.Selected).SequenceEqual(before),
             "C4 after Oculus returns to Seria without granting entrance quests");
         await Send(viewer,7,[]);
-        check(!Frames(viewer).Any(f=>f.Class==0&&f.Op==1) && viewer.GamePort==lobby.Port,
+        check(!Frames(viewer).Any(f=>f.Op==1) && viewer.GamePort==lobby.Port,
             "ordinary C7 leaves the original lobby intact");
         var exile=Player(5);
         exile.GamePort=table.Endpoints.First(e=>e.Def.Group==105).Port;
-        exile.Town=93;exile.Area=1;
+        exile.Town=93;exile.Area=1;exile.BackpackInitSent=true;
+        var mountain=System.Text.Json.Nodes.JsonNode.Parse(exile.Selected!.StateJson)!.AsObject();
+        mountain["completed_quests"]=new System.Text.Json.Nodes.JsonArray(12361);
+        exile.Selected=(CharRow)save.Invoke(store,[exile.Selected,mountain.ToJsonString()])!;
         byte[] gate=new byte[21];gate[0]=93;gate[4]=2;gate[9]=5;
         BitConverter.GetBytes((ushort)1102).CopyTo(gate,5);
         BitConverter.GetBytes((ushort)294).CopyTo(gate,7);
+        int fatigue=CharStore.GetFatigue(exile.Selected!);
         await Send(exile,36,gate);
-        check(exile.Town==93 && exile.Area==2 && exile.X==700 && exile.Y==260 && Frames(exile).Any(f=>f.Op==23),
-            "Chantri left gate lands inside the waiting room away from its return trigger");
-        gate[4]=1;BitConverter.GetBytes((ushort)990).CopyTo(gate,5);
-        await Send(exile,36,gate);
-        check(exile.Town==93 && exile.Area==1 && exile.X==990,"intentional exit from Chantri waiting room remains open");
+        check(exile.PartyId==0 && exile.Area==1 && exile.X==260 && Frames(exile).Any(f=>f.Op==488)
+              && !Frames(exile).Any(f=>f.Op==9) && exile.Exile==null && CharStore.GetFatigue(exile.Selected!)==fatigue,
+              "Chantri left gate directs an ungrouped character to Teida without forcing a mode or entering a loop");
+        void EquipForExile(GameSession player,bool eligible)
+        {
+            var state=System.Text.Json.Nodes.JsonNode.Parse(player.Selected!.StateJson)!.AsObject();
+            state["equipment"]=System.Text.Json.Nodes.JsonNode.Parse(eligible?"[[17,400330390]]":"[]");
+            player.Selected=(CharRow)save.Invoke(store,[player.Selected,state.ToJsonString()])!;
+        }
+        var parties=(PartyHub)typeof(GameServer).GetField("_parties",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(game)!;
+        check(ExileRun.RequiredFame(0)==9885 && ExileRun.RequiredFame(2)==6904 && ExileRun.RequiredFame(6)==9885,
+              "Exile fame matches CN100 channel 72 by mode");
+        foreach(byte mode in new byte[]{0,2,6})
+        {
+            byte[] create=new byte[15];create[1]=1;create[2]=(byte)(mode==0?4:1);create[11]=7;create[12]=mode;
+            EquipForExile(exile,false);
+            await Send(exile,12,create);
+            check(exile.PartyId==0 && Frames(exile).Any(f=>f.Class==1&&f.Op==12&&f.Body[0]==0) &&
+                Frames(exile).Any(f=>f.Op==488) && !Frames(exile).Any(f=>f.Op==9),
+                $"Exile C12 rejects insufficient fame before party creation in mode {mode}");
+            EquipForExile(exile,true);
+            await Send(exile,12,create);
+            uint partyId=exile.PartyId;
+            check(partyId!=0 && exile.SpecialPartyMode==mode && Frames(exile).Any(f=>f.Class==0 && f.Op==9) &&
+                Frames(exile).Any(f=>f.Class==0 && f.Op==1948 && f.Body.SequenceEqual(ExileRun.EmptyProgressPacket())) &&
+                Frames(exile).Any(f=>f.Class==0 && f.Op==1947),
+                $"Exile C12 creates native party in requested mode {mode}");
+            await Send(exile,36,gate);
+            check(exile.Town==93 && exile.Area==2 && exile.X==700 && exile.Y==260 && Frames(exile).Any(f=>f.Op==23)
+                && exile.PartyId==partyId && exile.SpecialPartyMode==mode && exile.Exile==null &&
+                CharStore.GetFatigue(exile.Selected!)==fatigue,
+                $"Chantri waiting room preserves mode {mode} and spends no fatigue");
+            if(mode==0)
+            {
+                var member=Player(7);
+                member.GamePort=exile.GamePort;member.Town=93;member.Area=2;
+                member.PartyId=parties.Join(partyId,member.Account!,(uint)member.Selected!.Id).PartyId;
+                EquipForExile(member,false);
+                var original=member.Selected!.StateJson;
+                await Send(exile,1816,[]);
+                check(exile.Exile==null && member.Exile==null && member.Selected.StateJson==original &&
+                    Frames(exile).Any(f=>f.Class==1&&f.Op==1816&&f.Body[0]==0) && Frames(exile).Any(f=>f.Op==488),
+                    "Exile checks non-leader fame before charging the party");
+                parties.Leave(partyId,member.Account!);
+                member.PartyId=0;
+            }
+            EquipForExile(exile,false);
+            var beforeDenied=exile.Selected!.StateJson;
+            await Send(exile,1816,[]);
+            check(exile.PartyId==partyId && exile.Exile==null && exile.Selected.StateJson==beforeDenied &&
+                Frames(exile).Any(f=>f.Class==1&&f.Op==1816&&f.Body[0]==0) && Frames(exile).Any(f=>f.Op==488),
+                $"Exile C1816 checks again after unequipping, preserving entries and fatigue in mode {mode}");
+            var backGate=(byte[])gate.Clone();backGate[4]=1;
+            BitConverter.GetBytes((ushort)24).CopyTo(backGate,5);
+            BitConverter.GetBytes((ushort)300).CopyTo(backGate,7);
+            await Send(exile,36,backGate);
+            check(exile.Town==93 && exile.Area==1 && exile.X==24,"intentional exit from Chantri waiting room remains open");
+            await Send(exile,13,new byte[4]);
+        }
+        var solo=Player(6);
+        solo.GamePort=exile.GamePort;
+        exile.IsLoopback=false;
+        await Send(exile,7,[]);
+        var listedAgain=Frames(exile).Single(f=>f.Op==2&&f.Body[0]==2).Body;
+        check(listedAgain[^27]==0 && listedAgain[^24]==1 && exile.GamePort==lobby.Port &&
+            exile.SpecialPartyMode==0 && exile.PartyId==0 && exile.Selected==null,
+            "C7 after Exile returns to the normal lobby and preserves only the earned Exile flag");
+        await Send(exile,4,[0,0]);
+        check(exile.Selected!=null && exile.Town==38 && exile.Area==1 &&
+            CharStore.GetCompletedQuests(exile.Selected).Contains(12361u),
+            "C4 after Exile returns to Seria with the prerequisite intact");
+        solo.Town=93;solo.Area=1;
+        await Send(solo,1816,[]);
+        check(solo.PartyId==0 && solo.Exile==null && Frames(solo).Any(f=>f.Op==488),
+            "Exile direct solo start checks fame before binding a party");
+        EquipForExile(solo,true);
+        await Send(solo,1816,[]);
+        var entered=Frames(solo);
+        check(solo.Exile!=null && solo.SpecialRunKind==7 && solo.Area==2 && solo.Town==93 &&
+            entered.Any(f=>f.Class==1&&f.Op==1816&&f.Body[0]==1) &&
+            entered.Any(f=>f.Class==0&&f.Op==23) && entered.Any(f=>f.Class==0&&f.Op==1948),
+            "Exile start in recruiting zone transfers to waiting room after admission");
+        var receipt=solo.Selected!.StateJson;
+        await Send(solo,1816,[]);
+        check(solo.Selected.StateJson==receipt && !Frames(solo).Any(f=>f.Class==0&&f.Op==23),
+            "Exile duplicate start neither teleports again nor spends more fatigue");
     }
 }

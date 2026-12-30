@@ -38,6 +38,20 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 1948, s.Exile.ProgressPacket(DateTimeOffset.UtcNow), "exile-progress1948");
     }
 
+    private static void SetExileWaitingPoint(GameSession s)
+    {
+        s.Town=93; s.Area=2; s.X=700; s.Y=260; s.Dir=5;
+    }
+
+    private string ExileFameDenial(CharRow row, ushort mode)
+    {
+        int required = ExileRun.RequiredFame(mode);
+        int current = _store.EquippedFame(row, out bool incomplete);
+        if (current >= required) return null;
+        _log.Write($"DIAG exile-fame-denied id={row.Id} mode={mode} fame={current}/{required} incomplete={incomplete}");
+        return $"流放者山脉 · {row.Name} 当前名望 {current}，需要 {required}。";
+    }
+
     private async Task StartExileAsync(Stream stream, GameSession s, string remote, byte[] body)
     {
         await _partyGate.WaitAsync();
@@ -89,7 +103,16 @@ public sealed partial class GameServer
                 _log.Write($"DIAG exile-start-level party={s.PartyId} levels=[{string.Join(",", party.Select(p => p.Selected?.Level))}]");
                 return;
             }
+            // Check the exact roster passed to admission, including members who
+            // joined or changed equipment after the leader created the party.
             var eventBefore=party.Select(p => p.Selected).ToArray();
+            foreach (var member in eventBefore)
+            {
+                if (ExileFameDenial(member,mode) is not { } reason) continue;
+                await SendAsync(stream,s,1,1816,Packets.Fail(20),"exile-start-fame1816");
+                await ActivityFeedbackAsync(stream,s,reason);
+                return;
+            }
             var rows = _store.StartExileParty(eventBefore, mode, now);
             if (rows == null)
             {
@@ -120,6 +143,13 @@ public sealed partial class GameServer
             foreach (var p in party)
             {
                 await SpecialConnectionStepAsync(p,async()=>{
+                if (solo)
+                    await SendAsync(p.Stream,p,0,9,NativePartyInfo(p),"exile-start-solo-party9");
+                if (p.Town==93 && p.Area!=2)
+                {
+                    SetExileWaitingPoint(p);
+                    await SendTownAreaAsync(p.Stream,p);
+                }
                 await SendExileCounts1947Async(p.Stream, p);
                 await SendExileProgressAsync(p.Stream, p);
                 await SendAsync(p.Stream, p, 0, 36, FatiguePacketFor(p), "exile-start-fatigue36");

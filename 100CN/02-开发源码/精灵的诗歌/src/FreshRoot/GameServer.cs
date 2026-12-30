@@ -3382,9 +3382,10 @@ public sealed partial class GameServer
 		}
 		case 7:
             bool returnFromRaid = CurrentPlayer(s) && s.IsLoopback && IsAnyRaidChannel(s);
-            // The selector checks Oculus eligibility locally before it ever sends C4.
+            // The selector checks special-channel eligibility locally before sending C4.
             // Return both remote and local C7 sessions to the normal logical lobby.
             bool returnFromOculus = CurrentPlayer(s) && IsOculusChannel(s);
+            bool returnFromExile = CurrentPlayer(s) && IsSpecialChannel(s,105);
             byte priorRaidType = returnFromRaid ? LoginChannelType(s) : (byte)0;
             LeaveExpedition(s);
             s.AuctionSearchRequest = null;
@@ -3409,9 +3410,11 @@ public sealed partial class GameServer
             s.GrowthRun=null;
             s.AccelerationRun=null;
             s.ForestRun=null;
-            if (returnFromOculus)
+            if (returnFromOculus || returnFromExile)
             {
                 s.SpecialRunKind=0; s.SpecialRunPartyId=0; s.SpecialRunMembers=0; s.SpecialPartyMode=0;
+                s.SpecialRunInitialMembers=0;
+                s.Exile=null; s.ExileRewards=[]; s.ExileTalismanRewards=[];
                 s.Oculus=null; s.OculusMovieDone=false; s.OculusNotifyState=-1;
                 s.OculusGridReplayDue=default; s.OculusGridReplayMap=0;
                 s.OculusRewards=Array.Empty<(uint,uint)>(); s.LastOculusCounts=null;
@@ -3446,12 +3449,13 @@ public sealed partial class GameServer
 			// The return-to-roster callback always consumes a U32. The local build
 			// has no external session to report, so use its explicit zero value.
 			await SendAsync(stream, s, 1, 7, Packets.AckU32(0), "ack-return");
-            if ((returnFromRaid || returnFromOculus) && _table?.DirectoryEndpoints.FirstOrDefault(e=>e.Def.Type==22 && e.Def.Group==99) is {} lobby)
+            if ((returnFromRaid || returnFromOculus || returnFromExile) && _table?.DirectoryEndpoints.FirstOrDefault(e=>e.Def.Type==22 && e.Def.Group==99) is {} lobby)
             {
                 // Keep this connection. Explicit C3 channel switches do not take this path.
                 s.GamePort=lobby.Port;
                 s.ChannelReconnect=false;
-                await SendAsync(stream,s,0,1,ChannelOp1For(s),returnFromOculus?"oculus-return-town1":"raid-return-town1");
+                await SendAsync(stream,s,0,1,ChannelOp1For(s),
+                    returnFromOculus?"oculus-return-town1":returnFromExile?"exile-return-town1":"raid-return-town1");
 #if CN100_SHORTCUTS
                 if (returnFromRaid) _rosterReturn=new(new(s),priorRaidType);
 #endif
@@ -4143,12 +4147,18 @@ public sealed partial class GameServer
                 s.Y = Wire.ReadU16(body, ref off12);
                 if (body.Length > off12) s.Dir = body[off12];
                 ResolveLoginRoomExit(s,prevTown,prevArea,body);
-                // 93/2: the client's default (1102,294) is inside the return gate
-                // [1052,1152) x [184,404). Use the Chantri waiting-room spawn.
-                if (prevTown==93 && prevArea==1 && s.Town==93 && s.Area==2 &&
-                    IsSpecialChannel(s,105) && s.X is >=1052 and <1152 && s.Y is >=184 and <404)
+                if (s.Town==93 && s.Area==2 && IsSpecialChannel(s,105))
                 {
-                    s.X=700; s.Y=260; s.Dir=5;
+                    // The waiting map immediately ejects players without an N9 party.
+                    // Keep the mode and capacity selected through Teida's native C12.
+                    if (s.PartyId==0 && s.SpecialRunKind==0)
+                    {
+                        s.Area=1; s.X=260; s.Y=220; s.Dir=5;
+                        await SendTownAreaAsync(stream,s);
+                        await ActivityFeedbackAsync(stream,s,"请先找泰达·贝欧纳选择模式并创建队伍，再进入等候室。");
+                        break;
+                    }
+                    if (prevTown==93 && prevArea==1) SetExileWaitingPoint(s);
                 }
                 CheckGrowthCommandArea(s, prevTown, prevArea, prevX, prevY, prevDir, body);
                 CheckDestinyArea(s,prevTown,prevArea,prevX,prevY,prevDir,body);

@@ -10972,12 +10972,13 @@ public static partial class Packets
 			PutU8(list, 0);
 			PutU8(list, 0);
 			PutU8(list, 4);
-			PutZ(list, 17);
-			// The selector checks the roster before sending C4. The 100CN special
-			// channel flags start at tail +49, Oculus is entry 5, before Siroco.
-			// Mirror the actual prerequisite, never grant quest credit on login.
-			PutU8(list, charRow.Level>=100 && CharStore.GetCompletedQuests(charRow).Contains(12167u)
-				? (byte)1 : (byte)0);
+			PutZ(list, 14);
+			// 100CN checks N2 tail +51 (Oculus) and +54 (Exile) before C4.
+			// Roster order differs from enterablespecialchannel.etc.
+			var completed = charRow.Level >= 100 ? CharStore.GetCompletedQuests(charRow) : null;
+			PutU8(list, completed?.Contains(12167u) == true ? (byte)1 : (byte)0);
+			PutZ(list, 2);
+			PutU8(list, completed?.Contains(12361u) == true ? (byte)1 : (byte)0);
 			PutZ(list, 4);
 			Wire.PutU32(list, 0u);
 			Wire.PutU16(list, 1);
