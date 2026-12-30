@@ -52,5 +52,76 @@ internal static class UpstreamDispatchCases
             "a real story acknowledgement retains the authoritative level through a fresh MySQL store");
         store.SaveClientViews(store.ClientViews() with{HideStory=true});
         check(store.StoryLevel(a.Selected)==100,"default story suppression can be restored without altering quest state");
+
+        var viewer=Player(3);var target=Player(4);
+        var lobby=table.DirectoryEndpoints.First(e=>e.Def.Type==22 && e.Def.Group==99);
+        var oculus=table.DirectoryEndpoints.Single(e=>e.Def.Type==63 && e.Def.Group==103);
+        viewer.GamePort=target.GamePort=lobby.Port;
+        viewer.Town=target.Town=38;viewer.Area=target.Area=0;
+        ushort actor=checked((ushort)target.Selected!.Id);
+        byte[] inspect=[..BitConverter.GetBytes(actor),3];
+        await Send(viewer,10,[..BitConverter.GetBytes(actor),15,..new byte[10]]);
+        check(Frames(viewer).Any(f=>f.Op==7&&BitConverter.ToUInt16(f.Body)==actor),"C10 opens the nearby actor menu");
+        await Send(viewer,8,inspect);
+        var info=Frames(viewer).Single(f=>f.Class==0&&f.Op==2).Body;
+        var worn=CharStore.EquipmentForClient(target.Selected);
+        check(info[0]==3 && BitConverter.ToUInt16(info,32)==actor && info[3]==99 &&
+            BitConverter.ToUInt32(info,42)==89 && info[136]==worn.Count && worn.Count>0 &&
+            BitConverter.ToUInt32(info,138)==worn.OrderBy(e=>e.EquipSlot).First().ItemId &&
+            ((MemoryStream)target.Stream!).Length==0,"C8 profile carries target ID and worn equipment only to requester");
+        var skills=store.DisplaySkills(target.Selected);
+        int page=info.Length-37-3*skills.Count-1;
+        check(info[page]==skills.Count && info[^37]==0 && info[^36]==0 && info[^35..].All(v=>v==0) &&
+            skills.OrderBy(p=>p.Key).Select((p,i)=>BitConverter.ToUInt16(info,page+1+i*3)==p.Key &&
+                info[page+3+i*3]==p.Value.Level).All(ok=>ok),"inspection skill page and optional section boundaries");
+        var dressed=target.Selected with {StateJson=PetInventory.Write(
+            """{"equipment":[[10,101600018],[11,101010950]],"equipment_craft":{"65547":{"Item":101010950,"Type":3,"Upgrade":12}}}""",
+            [new(1000,63022,123,Level:17),new(0,100330837,124)])};
+        var publicView=GameServer.TownInspectionProfile(dressed,[(44,5)],7);
+        int weapon=137+Packets.Mode1RowLength(10);
+        int pet=weapon+Packets.Mode1RowLength(11);
+        check(BitConverter.ToUInt32(publicView,5)==7 && publicView[136]==3 && publicView[137]==10 &&
+            publicView[weapon]==12 && BitConverter.ToUInt32(publicView,weapon+1)==101010950 &&
+            publicView[weapon+9]==12 && publicView[pet]==26 && publicView[^36]==17 &&
+            publicView.AsSpan(pet+119+23,5).SequenceEqual(new byte[]{1,44,0,5,0}),
+            "mode 3 includes cosmetic, upgraded weapon and equipped pet with no private inventory rows");
+        async Task NoProfile(byte[] request,string reason)
+        {
+            await Send(viewer,8,request);
+            check(!Frames(viewer).Any(f=>f.Op==2),reason);
+        }
+        target.GamePort=oculus.Port;
+        await NoProfile(inspect,"no cross-channel profile");
+        target.GamePort=lobby.Port;target.Area=viewer.Area=1;
+        await NoProfile(inspect,"private rooms do not share profiles");
+        target.Area=viewer.Area=0;
+        await NoProfile([1,0],"short C8 is not a roster query");
+        await NoProfile([255,255,2],"in-town roster query does not replace the profile");
+        await Send(viewer,8,[..inspect,0,0,0,0]);
+        check(Frames(viewer).Single(f=>f.Op==2).Body[0]==3,"extended C8 supports the same visible player");
+        online.TryRemove(actor,out _);
+        await NoProfile(inspect,"departed target does not expose cached information");
+        viewer.GamePort=oculus.Port;viewer.IsLoopback=false;viewer.Town=81;viewer.Area=1;
+        viewer.SpecialPartyMode=3;viewer.LastOculusCounts=[1];viewer.OculusMovieDone=true;
+        var before=CharStore.GetCompletedQuests(viewer.Selected!);
+        await Send(viewer,7,[]);
+        var back=Frames(viewer);
+        // Wire transforms N1 in transit. Assert ordering on frames, identity on the logical endpoint.
+        int channel=back.FindIndex(f=>f.Class==0&&f.Op==1&&f.Body.Length==28);
+        int ack=back.FindIndex(f=>f.Class==1&&f.Op==7);
+        check(ack>=0 && channel>ack &&
+            table.TryGetChannelByPort(viewer.GamePort,out var group,out var number) && group==99 && number==lobby.Def.Id &&
+            back.FindIndex(f=>f.Op==2&&f.Body[0]==2)>channel && viewer.GamePort==lobby.Port &&
+            viewer.Selected==null && viewer.SpecialPartyMode==0 && viewer.LastOculusCounts==null &&
+            !viewer.OculusMovieDone,"remote Oculus C7 sends lobby identity before the roster and clears transient state");
+        await Send(viewer,8,[255,255,2]);
+        check(Frames(viewer).Any(f=>f.Op==2&&f.Body[0]==2),"native character-list C8 still returns the roster");
+        await Send(viewer,4,[0,0]);
+        check(Frames(viewer).Any(f=>f.Class==1&&f.Op==4&&f.Body[0]==1) && viewer.Selected!=null &&
+            viewer.Town==38&&viewer.Area==1 && CharStore.GetCompletedQuests(viewer.Selected).SequenceEqual(before),
+            "C4 after Oculus returns to Seria without granting entrance quests");
+        await Send(viewer,7,[]);
+        check(!Frames(viewer).Any(f=>f.Class==0&&f.Op==1) && viewer.GamePort==lobby.Port,
+            "ordinary C7 leaves the original lobby intact");
     }
 }

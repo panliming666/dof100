@@ -3065,7 +3065,10 @@ public sealed partial class GameServer
             await HandlePlayerMenuAsync(stream, s, body);
             break;
         case 8:
-            await LoginListAsync(stream, s);
+            if (s.Selected == null && body.AsSpan().SequenceEqual(new byte[] { 255, 255, 2 }))
+                await LoginListAsync(stream, s);
+            else
+                await HandleTownProfileAsync(stream, s, body);
             break;
         case 295:
             await HandleCharacterOrderAsync(stream, s, body);
@@ -3370,6 +3373,9 @@ public sealed partial class GameServer
 		}
 		case 7:
             bool returnFromRaid = CurrentPlayer(s) && s.IsLoopback && IsAnyRaidChannel(s);
+            // The selector checks Oculus eligibility locally before it ever sends C4.
+            // Return both remote and local C7 sessions to the normal logical lobby.
+            bool returnFromOculus = CurrentPlayer(s) && IsOculusChannel(s);
             byte priorRaidType = returnFromRaid ? LoginChannelType(s) : (byte)0;
             LeaveExpedition(s);
             s.AuctionSearchRequest = null;
@@ -3394,6 +3400,13 @@ public sealed partial class GameServer
             s.GrowthRun=null;
             s.AccelerationRun=null;
             s.ForestRun=null;
+            if (returnFromOculus)
+            {
+                s.SpecialRunKind=0; s.SpecialRunPartyId=0; s.SpecialRunMembers=0; s.SpecialPartyMode=0;
+                s.Oculus=null; s.OculusMovieDone=false; s.OculusNotifyState=-1;
+                s.OculusGridReplayDue=default; s.OculusGridReplayMap=0;
+                s.OculusRewards=Array.Empty<(uint,uint)>(); s.LastOculusCounts=null;
+            }
             if (returnFromRaid)
             {
                 // C7 归还的是旧角色的队伍和战局。实扣门票、次数和结算原样保留。
@@ -3424,14 +3437,14 @@ public sealed partial class GameServer
 			// The return-to-roster callback always consumes a U32. The local build
 			// has no external session to report, so use its explicit zero value.
 			await SendAsync(stream, s, 1, 7, Packets.AckU32(0), "ack-return");
-            if (returnFromRaid && _table?.DirectoryEndpoints.FirstOrDefault(e=>e.Def.Type==22 && e.Def.Group==99) is {} lobby)
+            if ((returnFromRaid || returnFromOculus) && _table?.DirectoryEndpoints.FirstOrDefault(e=>e.Def.Type==22 && e.Def.Group==99) is {} lobby)
             {
-                // 单机内沿用已认证连接，只重新选择逻辑城镇。切换频道的 C3 不走此分支。
+                // Keep this connection. Explicit C3 channel switches do not take this path.
                 s.GamePort=lobby.Port;
                 s.ChannelReconnect=false;
-                await SendAsync(stream,s,0,1,ChannelOp1For(s),"raid-return-town1");
+                await SendAsync(stream,s,0,1,ChannelOp1For(s),returnFromOculus?"oculus-return-town1":"raid-return-town1");
 #if CN100_SHORTCUTS
-                _rosterReturn=new(new(s),priorRaidType);
+                if (returnFromRaid) _rosterReturn=new(new(s),priorRaidType);
 #endif
             }
 			await SendRosterAsync(stream, s);
