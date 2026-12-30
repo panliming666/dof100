@@ -128,6 +128,13 @@ public sealed partial class CharStore
         return CommitCharacterState(expected, moved);
     }
 
+    internal static bool CanRearrangeBag(CharRow row,int first,int second)
+    {
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        return !LockedForCraft(root,first,false) && !LockedForCraft(root,second,false) &&
+            root[PositionProtection] is null or JsonObject;
+    }
+
     internal CharRow? CommitBagMove(CharRow expected,
         List<(int Slot,long ItemId,long Count)> inventory, int first, int second, bool moveEquipment, bool stacking)
     {
@@ -141,7 +148,7 @@ public sealed partial class CharStore
         List<(int Slot,long ItemId,long Count)> inventory, int first, int second, bool moveEquipment, bool stacking)
     {
         var previous = GetInventory(expected);
-        if (first == second || LockedInBag(expected, first) || LockedInBag(expected, second) ||
+        if (first == second || !CanRearrangeBag(expected,first,second) ||
             inventory.Select(i => i.Slot).Distinct().Count() != inventory.Count ||
             !previous.Where(i => i.Slot != first && i.Slot != second).OrderBy(i => i.Slot)
                 .SequenceEqual(inventory.Where(i => i.Slot != first && i.Slot != second).OrderBy(i => i.Slot))) return null;
@@ -156,6 +163,31 @@ public sealed partial class CharStore
             .SequenceEqual(after.GroupBy(i => i.ItemId).Select(g => (g.Key, g.Sum(i => i.Count))).OrderBy(g => g.Key)))
             return null;
         var state = WithInventory(expected.StateJson, inventory);
+        if (expected.StateJson.Contains(PositionProtection,StringComparison.Ordinal))
+        {
+            var pinned=JsonNode.Parse(state)!.AsObject();
+            if (pinned[PositionProtection] is JsonObject pins)
+            {
+                // Explicit swaps move the pin with its item. A split keeps it on
+                // the original stack until that stack is completely consumed.
+                var transfers=new List<(int Slot,long Item)>();
+                foreach(int slot in new[]{first,second})
+                {
+                    string key=slot.ToString();
+                    if(!pins.ContainsKey(key))continue;
+                    long id=previous.FirstOrDefault(i=>i.Slot==slot).ItemId;
+                    if(id<=0 || pins[key] is not JsonValue v || !v.TryGetValue<long>(out var saved) || saved!=id)
+                        return null;
+                    int to=stacking && inventory.Any(i=>i.Slot==slot && i.ItemId==id)
+                        ? slot : slot==first ? second : first;
+                    if(!inventory.Any(i=>i.Slot==to && i.ItemId==id))return null;
+                    pins.Remove(key);
+                    transfers.Add((to,id));
+                }
+                foreach(var move in transfers)pins[move.Slot.ToString()]=move.Item;
+                state=pinned.ToJsonString();
+            }
+        }
         if (!GetInventory(expected with { StateJson = state }).OrderBy(i => i.Slot)
             .SequenceEqual(inventory.OrderBy(i => i.Slot))) return null;
         if (stacking && SharedStone(previous.FirstOrDefault(i=>i.Slot==first).ItemId))

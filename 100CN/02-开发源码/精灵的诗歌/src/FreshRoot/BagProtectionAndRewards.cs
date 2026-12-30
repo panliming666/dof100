@@ -242,11 +242,10 @@ public sealed partial class GameServer
     private async Task PublishMovedPinsAsync(GameSession viewer,byte list,ushort a,ushort b,JsonObject? pins)
     {
         bool first=pins?[(131072+a).ToString()]!=null,second=pins?[(131072+b).ToString()]!=null;
-        if(!first && !second)return;
-        if(!first || !second)
+        if(first!=second)
             await SendToSessionAsync(viewer,1,706,ProtectionReply(first?b:a,list),"cargo-pin-moved706");
-        if(first)await SendToSessionAsync(viewer,1,705,ProtectionReply(a,list),"cargo-pin-moved705");
-        if(second)await SendToSessionAsync(viewer,1,705,ProtectionReply(b,list),"cargo-pin-moved705");
+        if(pins is {Count:>0} && viewer.Stream is {} stream && CurrentPlayer(viewer))
+            await ReplayBagProtectionAsync(stream,viewer,list);
     }
 
     private async Task ReplayCargoPinsAsync(Stream stream,GameSession s,byte list,JsonObject pins,
@@ -258,20 +257,25 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,1,705,ProtectionReply((ushort)item.Slot,list),"cargo-position-restore705");
     }
 
-    private async Task ReplayBagProtectionAsync(Stream stream,GameSession s)
+    private async Task ReplayBagProtectionAsync(Stream stream,GameSession s,byte? onlyList=null)
     {
         var row=s.Selected!;
-        var account=_store.AccountCargoSnapshot(row.AccountId);
-        if(account["Attributes"]?[CharStore.PositionProtection] is JsonObject shared)
-            await ReplayCargoPinsAsync(stream,s,12,shared,CharStore.GetPersonalCargo(CharStore.AccountCargoVirtual(row,account)));
+        if(onlyList is null or 12)
+        {
+            var account=_store.AccountCargoSnapshot(row.AccountId);
+            if(account["Attributes"]?[CharStore.PositionProtection] is JsonObject shared)
+                await ReplayCargoPinsAsync(stream,s,12,shared,CharStore.GetPersonalCargo(CharStore.AccountCargoVirtual(row,account)));
+            if(onlyList==12)return;
+        }
         if(!row.StateJson.Contains(CharStore.EquipmentProtection,StringComparison.Ordinal) &&
            !row.StateJson.Contains(CharStore.PositionProtection,StringComparison.Ordinal))return;
         var state=JsonNode.Parse(row.StateJson)!;
         foreach(var key in new[]{CharStore.EquipmentProtection,CharStore.PositionProtection})
         {
             if(state[key] is not JsonObject locks)continue;
-            if(key==CharStore.PositionProtection)
+            if(key==CharStore.PositionProtection && onlyList is null or 2)
                 await ReplayCargoPinsAsync(stream,s,2,locks,CharStore.GetPersonalCargo(row));
+            if(onlyList==2)continue;
             foreach(var entry in locks)
             {
                 if(!ushort.TryParse(entry.Key,out var slot) || slot is <3 or >360)continue;

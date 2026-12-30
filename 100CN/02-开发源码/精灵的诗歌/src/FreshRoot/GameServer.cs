@@ -1374,6 +1374,7 @@ public sealed partial class GameServer
 		}
 		if(srcList==12||dstList==12){await HandleAccountCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num,value);return;}
         if(srcList==2||dstList==2){await HandlePersonalCargoMoveAsync(stream,s,srcList,srcSlot,dstList,num3,num2,num,value);return;}
+        var priorBag=srcList==0 && dstList==0 ? s.Selected : null;
         MoveOutcome outcome;
         if(srcList==38||dstList==38){outcome=MoveMedalItemspace(s,srcList,srcSlot,dstList,num3,num2,num);}
         else if(srcList==47||dstList==47||srcList==48||dstList==48){outcome=MoveMiangItemspace(s,srcList,srcSlot,dstList,num3,num2,num,value,value2);}
@@ -1461,7 +1462,15 @@ public sealed partial class GameServer
 			ushort expansionExtraSlots = CharStore.GetExpansionExtraSlots(s.Selected);
 			byte[] body2 = ((s.Phase == "Town") ? Packets.ItemMain13Town(gold, inventory, expansionExtraSlots, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)) : Packets.ItemMain13(gold, inventory, expansionExtraSlots, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected)));
 			await SendAsync(stream, s, 0, 13, body2, "op19-item13-main");
-            await ReplayBagProtectionAsync(stream,s);
+            if (priorBag!=null && priorBag.StateJson.Contains(CharStore.PositionProtection,StringComparison.Ordinal))
+            {
+                var beforePins=System.Text.Json.Nodes.JsonNode.Parse(priorBag.StateJson)?[CharStore.PositionProtection];
+                var afterPins=System.Text.Json.Nodes.JsonNode.Parse(s.Selected.StateJson)?[CharStore.PositionProtection];
+                foreach(ushort pos in new[]{srcSlot,num3})
+                    if(beforePins?[pos.ToString()]!=null && afterPins?[pos.ToString()]==null)
+                        await SendAsync(stream,s,1,706,ProtectionReply(pos),"bag-pin-moved706");
+            }
+            await ReplayBagProtectionAsync(stream,s,0);
 			if(srcListOrig==0&&dstListOrig==0&&num2==0&&outcome.MoveValue>0&&refreshed!=null)
 				await RefreshPlainMaterialMoveQuestsAsync(stream,s,num,refreshed.Id);
 			if (outcome.WornChanged && (IsWorn(srcList) || IsWorn(dstList)))
@@ -2176,7 +2185,7 @@ public sealed partial class GameServer
 		if ((srcCode == uint.MaxValue ? 0u : srcCode) != item.Item2 ||
 			(dstCode == uint.MaxValue ? 0u : dstCode) != item2.Item2)
 			return MoveFail("bag positions changed") with { RefreshEquipment = true };
-		if (srcSlot < 3 || dstSlot < 3 || CharStore.LockedInBag(selected,srcSlot) || CharStore.LockedInBag(selected,dstSlot))
+		if (srcSlot < 3 || dstSlot < 3 || !CharStore.CanRearrangeBag(selected,srcSlot,dstSlot))
 			return MoveFail("reserved backpack position");
 		bool gear = IsGear(item.Item2) || IsGear(item2.Item2);
 		bool individual = gear || CharStore.SeparateCopies(item.Item2) || CharStore.SeparateCopies(item2.Item2);
@@ -4134,6 +4143,13 @@ public sealed partial class GameServer
                 s.Y = Wire.ReadU16(body, ref off12);
                 if (body.Length > off12) s.Dir = body[off12];
                 ResolveLoginRoomExit(s,prevTown,prevArea,body);
+                // 93/2: the client's default (1102,294) is inside the return gate
+                // [1052,1152) x [184,404). Use the Chantri waiting-room spawn.
+                if (prevTown==93 && prevArea==1 && s.Town==93 && s.Area==2 &&
+                    IsSpecialChannel(s,105) && s.X is >=1052 and <1152 && s.Y is >=184 and <404)
+                {
+                    s.X=700; s.Y=260; s.Dir=5;
+                }
                 CheckGrowthCommandArea(s, prevTown, prevArea, prevX, prevY, prevDir, body);
                 CheckDestinyArea(s,prevTown,prevArea,prevX,prevY,prevDir,body);
                 if (NeoChannel(s) && (s.Town!=NeoDimensionCN.Town || s.Area>4))

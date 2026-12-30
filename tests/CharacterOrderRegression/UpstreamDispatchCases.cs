@@ -102,6 +102,11 @@ internal static class UpstreamDispatchCases
         online.TryRemove(actor,out _);
         await NoProfile(inspect,"departed target does not expose cached information");
         viewer.GamePort=oculus.Port;viewer.IsLoopback=false;viewer.Town=81;viewer.Area=1;
+        var eyeState=System.Text.Json.Nodes.JsonNode.Parse(viewer.Selected!.StateJson)!.AsObject();
+        eyeState["completed_quests"]=new System.Text.Json.Nodes.JsonArray(12167,6229);
+        var save=typeof(CharStore).GetMethod("CommitCharacterState",BindingFlags.Instance|BindingFlags.NonPublic,
+            null,[typeof(CharRow),typeof(string)],null)!;
+        viewer.Selected=(CharRow)save.Invoke(store,[viewer.Selected,eyeState.ToJsonString()])!;
         viewer.SpecialPartyMode=3;viewer.LastOculusCounts=[1];viewer.OculusMovieDone=true;
         var before=CharStore.GetCompletedQuests(viewer.Selected!);
         await Send(viewer,7,[]);
@@ -109,13 +114,17 @@ internal static class UpstreamDispatchCases
         // Wire transforms N1 in transit. Assert ordering on frames, identity on the logical endpoint.
         int channel=back.FindIndex(f=>f.Class==0&&f.Op==1&&f.Body.Length==28);
         int ack=back.FindIndex(f=>f.Class==1&&f.Op==7);
+        // One character: 10-byte trailer, 68-byte tail, Oculus at tail +54.
+        check(back.Single(f=>f.Op==2&&f.Body[0]==2).Body[^24]==1,
+            "C7 returns the completed Oculus prerequisite before the next C4");
         check(ack>=0 && channel>ack &&
             table.TryGetChannelByPort(viewer.GamePort,out var group,out var number) && group==99 && number==lobby.Def.Id &&
             back.FindIndex(f=>f.Op==2&&f.Body[0]==2)>channel && viewer.GamePort==lobby.Port &&
             viewer.Selected==null && viewer.SpecialPartyMode==0 && viewer.LastOculusCounts==null &&
             !viewer.OculusMovieDone,"remote Oculus C7 sends lobby identity before the roster and clears transient state");
         await Send(viewer,8,[255,255,2]);
-        check(Frames(viewer).Any(f=>f.Op==2&&f.Body[0]==2),"native character-list C8 still returns the roster");
+        check(Frames(viewer).Any(f=>f.Op==2&&f.Body[0]==2&&f.Body[^24]==1),
+            "native C8 refresh retains the Oculus flag even after the logical channel changed");
         await Send(viewer,4,[0,0]);
         check(Frames(viewer).Any(f=>f.Class==1&&f.Op==4&&f.Body[0]==1) && viewer.Selected!=null &&
             viewer.Town==38&&viewer.Area==1 && CharStore.GetCompletedQuests(viewer.Selected).SequenceEqual(before),
@@ -123,5 +132,17 @@ internal static class UpstreamDispatchCases
         await Send(viewer,7,[]);
         check(!Frames(viewer).Any(f=>f.Class==0&&f.Op==1) && viewer.GamePort==lobby.Port,
             "ordinary C7 leaves the original lobby intact");
+        var exile=Player(5);
+        exile.GamePort=table.Endpoints.First(e=>e.Def.Group==105).Port;
+        exile.Town=93;exile.Area=1;
+        byte[] gate=new byte[21];gate[0]=93;gate[4]=2;gate[9]=5;
+        BitConverter.GetBytes((ushort)1102).CopyTo(gate,5);
+        BitConverter.GetBytes((ushort)294).CopyTo(gate,7);
+        await Send(exile,36,gate);
+        check(exile.Town==93 && exile.Area==2 && exile.X==700 && exile.Y==260 && Frames(exile).Any(f=>f.Op==23),
+            "Chantri left gate lands inside the waiting room away from its return trigger");
+        gate[4]=1;BitConverter.GetBytes((ushort)990).CopyTo(gate,5);
+        await Send(exile,36,gate);
+        check(exile.Town==93 && exile.Area==1 && exile.X==990,"intentional exit from Chantri waiting room remains open");
     }
 }

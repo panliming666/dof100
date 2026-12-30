@@ -68,6 +68,19 @@ try
         offset += 68;
     }
     Check(offset + 10 == packet.Length, "preferred metadata does not change native roster row lengths");
+    var eye=rows[0] with {Level=100,StateJson="""{"completed_quests":[12167]}"""};
+    var missing=eye with {StateJson="""{"completed_quests":[6229]}"""};
+    var eyeRoster=Packets.Roster([eye,missing,eye with {Level=99}]);
+    int start=15;
+    foreach(byte eligible in new byte[]{1,0,0})
+    {
+        int equipmentAt=start+13+BitConverter.ToInt32(eyeRoster,start+2);
+        int tail=equipmentAt+1+eyeRoster[equipmentAt]*25;
+        Check(eyeRoster[tail+54]==eligible && eyeRoster[tail+55]==0 && eyeRoster[tail+65]==eye.FavoriteSlot,
+            "Oculus roster projects only the current character's level and quest 12167");
+        start=tail+68;
+    }
+    Check(start+10==eyeRoster.Length,"Oculus roster preserves all following record boundaries");
     if (args.Contains("--mysql"))
     {
         result["mysql"] = "running";

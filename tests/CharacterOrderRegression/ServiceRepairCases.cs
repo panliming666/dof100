@@ -584,8 +584,17 @@ internal static class ServiceRepairCases
         check(Ack(705),"expanded equipment position can be pinned");
         await Send(267,[0,42,0]);
         check(Ack(267),"expanded equipment position can be security locked");
+        await Send(19,Drag(0,41,42,100180675));
+        check(!Ack(19) && CharStore.LockedInBag(s.Selected!,42),"security lock still blocks dragging pinned gear");
         check(store.MovePersonalCargo(s.Selected!,true,42,0,1,100180675).Row==null,"equipment safety lock still blocks deposit");
         await Send(268,[0,42,0]);
+        await Send(19,Drag(0,41,42,100180675));
+        Refresh();
+        check(Ack(19) && CharStore.LockedInBag(s.Selected!,41) && !CharStore.LockedInBag(s.Selected!,42) &&
+            Frames().Any(f=>f.Op==706&&f.Body[1]==0&&f.Body[2]==42) && Frames().Any(f=>f.Op==705&&f.Body[1]==0&&f.Body[2]==41),
+            "pin moves with equipment after security unlock, clears old pin and survives reload");
+        await Send(19,Drag(0,42,41,100180675));
+        check(Ack(19),"pinned gear reverse drag restores original position");
         var deposited=store.MovePersonalCargo(s.Selected!,true,42,0,1,100180675).Row;
         check(deposited!=null && !CharStore.LockedInBag(deposited,42),"transfer releases only source sort pin");
         Refresh();
@@ -603,6 +612,15 @@ internal static class ServiceRepairCases
         check(Ack(268) && !CharStore.LockedInBag(store.FindCharacter(role.Id)!,9),"unlock dispatch");
         await Send(705,[0,65,0]);
         check(Ack(705) && CharStore.LockedInBag(store.FindCharacter(role.Id)!,65),"pin dispatch");
+        static byte[] SortList(byte list,byte category)=>[6,0,0,0,16,list,24,category,32,0];
+        await Send(19,Drag(0,72,65,31));
+        check(Ack(19) && CharStore.GetInventory(s.Selected!).Contains((72,31L,2L)),"reverse drag of pinned consumable");
+        await Send(20,SortList(0,2));
+        Refresh();
+        check(Ack(20) && CharStore.GetInventory(s.Selected!).Contains((72,31L,2L)) && CharStore.LockedInBag(s.Selected!,72),
+            "pinned consumable stays at its new slot on sort");
+        await Send(19,Drag(0,65,72,31));
+        check(Ack(19),"reverse drag pinned consumable back");
         await Send(706,[0,65,0]);
         check(Ack(706) && !CharStore.LockedInBag(store.FindCharacter(role.Id)!,65),"unpin dispatch");
         var useContract=new byte[15]; useContract[0]=65;useContract[3]=1;useContract[7]=31;
@@ -684,7 +702,18 @@ internal static class ServiceRepairCases
         check(!Ack(19),"account replay of old source refused");
         await Send(19,Drag(12,16,15,490710858));
         check(!Ack(19),"account out-of-range destination refused");
-        s.Selected=store.SortAccountCargo(s.Selected!,0);Refresh();
+        async Task CheckSortedPins(byte list,byte slot)
+        {
+            await Send(20,SortList(list,0));Refresh();
+            var frames=Frames();
+            int ack=frames.FindIndex(f=>f.Class==1&&f.Op==20&&f.Body[0]==1);
+            check(ack>0 && frames.Take(ack).Any(f=>f.Op==13 && f.Body[0]==list) &&
+                frames.Skip(ack+1).Any(f=>f.Op==705&&f.Body[1]==list&&f.Body[2]==slot) &&
+                frames.All(f=>f.Op!=706 && (f.Op!=705||f.Body[1]==list)),
+                "vault sort replays only that list's pins after refresh and acknowledgement: "+list);
+        }
+        await CheckSortedPins(12,15);
+        await CheckSortedPins(12,15);
         check(CharStore.GetPersonalCargo(CharStore.AccountCargoVirtual(s.Selected!,store.AccountCargoSnapshot(account))).Single().Slot==15,
             "account manual pin survives sort and reload");
         await Send(19,Drag(12,0,15,490710858));
@@ -692,6 +721,7 @@ internal static class ServiceRepairCases
         await Send(19,Drag(2,5,0,100180675));
         check(Ack(19) && CharStore.LockedInBag(s.Selected!,131077) && !CharStore.LockedInBag(s.Selected!,131072),
             "personal pin follows manual drag");
+        await CheckSortedPins(2,5);
         await Send(19,Drag(2,0,5,100180675));
         check(Ack(19),"personal pinned drag back to zero");
         await Send(706,[12,0,0]);

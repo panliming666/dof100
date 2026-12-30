@@ -190,7 +190,8 @@ public sealed partial class GameServer {
   else if(list==12)await SendAsync(stream,s,0,13,AccountCargo13(s),"sort-account-cargo13");
   else await SendAsync(stream,s,0,13,Packets.ItemMain13Town((uint)Math.Max(0,CharStore.GetGold(row)),CharStore.GetInventory(row),CharStore.GetExpansionExtraSlots(row),CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"sort-main13");
   await SendAsync(stream,s,1,20,SortAck(true,list),"sort20");
-  if(list==0)await ReplayBagProtectionAsync(stream,s);
+  // N13 replaces the client list. C20 then clears its displayed pins even on a no-op sort.
+  if(list is 0 or 2 or 12)await ReplayBagProtectionAsync(stream,s,(byte)list);
   if(mergedMain&&CurrentPlayer(s)&&s.Phase=="Town"&&s.Selected is {} current)
   {
    var active=QuestCatalog.EffectiveAccepted(current,s.AcceptedQuests);
