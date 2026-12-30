@@ -131,6 +131,15 @@ public sealed partial class GameServer
         await SendQuestSnapshotAsync(stream, s, row, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row, s.AcceptedQuests), row),
             "quest-finish561", "quest-finish342");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(row.Level, QuestCatalog.Available(row, Activities)), "quest-next21");
+        if(id==6170 && CharStore.HopeUnlocked(row))
+            await RefreshHopeAsync(stream,s);
+        if(id==8721 && s.Phase=="Town" && Activities.Enabled(2535))
+        {
+            await SendCompassesAsync(stream,s);
+            if(s.MiangPlacedSlot<0)
+                await SendAsync(stream,s,0,1927,MiangEnterableCompass1927(null),"miang-unlocked1927");
+            await ActivityFeedbackAsync(stream,s,"未央幻境 · 打开任务奖励的1阶司南礼盒，在入场界面放入司南。");
+        }
         if (id is 12121 or 12122 or 12143) await ExplainLateStoryAsync(stream,s,row,id);
         if (WorldTreeStory.Handles(id) && !_store.PostgresUp && CurrentPlayer(s) && s.Selected?.Id==row.Id)
         {

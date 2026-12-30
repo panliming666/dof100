@@ -17,6 +17,7 @@ public static class EquipmentAdjustments {
   data.Quality[FestivalSupplies.SilverKaleido]=new(80,99,1,["[all]"],
     ["[weapon]","[coat]","[pants]","[shoulder]","[waist]","[shoes]","[amulet]","[ring]","[wrist]","[support]","[magic stone]","[earring]"],
     [7],1,100,2,-1);
+  data.Quality[490711025]=data.Quality[490710318];
   // 世界树黄金品级调整箱 [fixed probability kaleido] 100 100，原表没有银箱的品级排除。
   data.Quality[TreeGold]=new(100,100,1,["[all]"],
     ["[weapon]","[coat]","[pants]","[shoulder]","[waist]","[shoes]","[amulet]","[ring]","[wrist]","[support]","[magic stone]","[earring]"],

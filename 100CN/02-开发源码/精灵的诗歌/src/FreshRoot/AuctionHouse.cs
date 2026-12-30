@@ -7295,10 +7295,12 @@ public sealed partial class GameServer
         var row0 = _store.FindCharacter(charId);
         if (row0 == null) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-nochar"); return; }
         if (row0.AccountId == account && await TrySellTerraniumAsync(stream,s,body,row0,items)) return;
-        if (row0.AccountId != account || !CharStore.TryPrepareSale(row0, items, out var state, out var total, out var detail))
+        string detail="请重新选择物品。";
+        if (row0.AccountId != account || !CharStore.TryPrepareSale(row0, items, out var state, out var total, out detail))
         {
             await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-invalid");
-            await ActivityFeedbackAsync(stream,s,"本次未出售任何物品，请检查物品锁、可出售状态及数量。");
+            _log.Write($"DIAG sell-rejected id={charId} lines={items.Count} reason={detail}");
+            await ActivityFeedbackAsync(stream,s,"本次未出售任何物品。"+detail);
             return;
         }
         var after = _store.CommitSale(row0, state);

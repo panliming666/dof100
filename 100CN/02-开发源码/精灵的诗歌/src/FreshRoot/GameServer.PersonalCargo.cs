@@ -1,6 +1,12 @@
-using System.IO;using System.Threading.Tasks;
+using System.IO;using System.Linq;using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
+ // Unlimited owls open the native cargo UI locally without a separate use packet.
+ // Keep dungeon access deposit-only and out of shared storage, trades and raids.
+ internal static bool OwlDeposit(GameSession s,byte source,byte destination) =>
+    source==0 && destination==2 && s.Phase=="Dungeon" && s.DungeonId!=0 &&
+    s.SpecialRunKind==0 && s.Selected is {} row && CharStore.GetInventory(row).Any(i=>
+       i.ItemId is 51 or 2660234 && i.Count>0 && CharStore.AllowedBagPosition(row,i.ItemId,i.Slot));
  private async Task HandlePersonalCargoMoveAsync(Stream stream,GameSession s,byte source,ushort sourceSlot,byte destination,ushort destinationSlot,uint count,uint item,uint destinationItem){
   if(source==2 && destination==2)
   {
@@ -13,7 +19,7 @@ public sealed partial class GameServer {
    return;
   }
   var before=s.Selected;
-  var moved=CurrentPlayer(s)&&s.Phase=="Town"&&(source==0&&destination==2||source==2&&destination==0)?_store.MovePersonalCargo(s.Selected,source==0,sourceSlot,destinationSlot,count,item):(Row:(CharRow)null,Slot:0);
+  var moved=CurrentPlayer(s)&&(s.Phase=="Town"||OwlDeposit(s,source,destination))&&(source==0&&destination==2||source==2&&destination==0)?_store.MovePersonalCargo(s.Selected,source==0,sourceSlot,destinationSlot,count,item):(Row:(CharRow)null,Slot:0);
   if(moved.Row==null){await SendAsync(stream,s,1,19,Packets.MoveItemspaceFail(2,source,destination,item),"personal-cargo-rejected19");
    await RefreshRejectedDepositCountAsync(stream,s,source,sourceSlot,destination,destinationSlot,count,item,personal:true);return;}
   ApplyTicketRow(s,moved.Row);await SendAsync(stream,s,1,19,Packets.MoveItemspaceAck(source,sourceSlot,count,destination,(ushort)moved.Slot),"personal-cargo-moved19");

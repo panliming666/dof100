@@ -262,6 +262,8 @@ public sealed partial class GameServer
         clock.ClassicReminder=batch.Revision;
         MarkClassicReply(stream,clock);
         await SendAsync(stream,s,1,1956,reply,"danjin-jar1956");
+        if(batch.Draws.Any(d=>CharStore.IsJarContract(d.Goods.Item) || CharStore.IsJarContract(d.Item.Item)))
+            await ActivityFeedbackAsync(stream,s,"土罐 · 城镇普通聊天输入「使用霸王契约」「使用达人契约」「使用成长契约」或「使用晶之契约」，每次使用1个。");
     }
 
     private static byte GradeCode(string grade) => grade switch {"b"=>1,"a"=>2,"s"=>3,_=>0};

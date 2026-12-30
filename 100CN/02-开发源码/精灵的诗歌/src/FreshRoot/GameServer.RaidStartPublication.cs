@@ -15,7 +15,12 @@ public sealed partial class GameServer
         RaidAdmission admission,ushort ackOp,Func<GameSession,Task> publish)
     {
         await SpecialConnectionStepAsync(leader,()=>SendAsync(leader.Stream!,leader,1,ackOp,Packets.Ack(),"raid-start-confirm"));
-        foreach(var member in members)await SpecialConnectionStepAsync(member,()=>publish(member));
+        // Solo Sirocco and Ozma: publish Fighting before prepare/countdown.
+        // Their dungeon selector is constructed from the raid object/state.
+        bool deferTimer=ackOp==658 && members.Length==1 && leader.Anton!=null &&
+            (leader.Sirocco!=null || leader.Ozma!=null);
+        if(!deferTimer)
+            foreach(var member in members)await SpecialConnectionStepAsync(member,()=>publish(member));
         if(ackOp==658 && leader.Anton is {} raid)
         {
             raid.State=AntonState.Fighting;
@@ -26,6 +31,14 @@ public sealed partial class GameServer
                 await SendToSessionAsync(member,0,574,AntonPackets.State(raid),"raid-start-state574");
             });
         }
+        if(deferTimer && CurrentPlayer(leader) && leader.Stream!=null)
+            await SpecialConnectionStepAsync(leader,async ()=>
+            {
+                await publish(leader);
+                var now=DateTimeOffset.UtcNow;
+                uint seconds=leader.Sirocco?.Remaining(now) ?? leader.Ozma?.Remaining(now) ?? 0;
+                await SendToSessionAsync(leader,0,584,AntonPackets.Remaining(0,checked((int)seconds)),"solo-raid-remain584");
+            });
         if(members.All(p=>CurrentPlayer(p)&&p.Stream!=null))return;
         if(admission.Paid!=0)throw new InvalidOperationException("Cannot cancel a paid raid as an unpublished start.");
 

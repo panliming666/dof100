@@ -53,7 +53,12 @@ public sealed partial class GameServer
                 await SendToSessionAsync(viewer,0,2087,packet,"watcher-party-gauge2087");
     }
 
-    private async Task UseWatcherBoxAsync(Stream stream,GameSession s,ushort slot,long item,byte[] body)
+    internal static bool WatcherAction(byte[] body,long item) =>
+        body.Length==19 && body[2]==0 && BitConverter.ToUInt32(body,3)==0 &&
+        BitConverter.ToUInt32(body,7)==294 && BitConverter.ToUInt64(body,11)==0 &&
+        GuidanceItems.IsBox(item) && GuidanceItems.Charge(item)>0;
+
+    private async Task UseWatcherBoxAsync(Stream stream,GameSession s,ushort slot,long item,byte[] body,bool action=false)
     {
         string reason="请在城镇使用。";
         CharRow? result=null;
@@ -64,7 +69,8 @@ public sealed partial class GameServer
         }
         if (result==null)
         {
-            await SendAsync(stream,s,1,44,Packets.Fail(20),"watcher-box-keep44");
+            if(action) await SendTicket507FailAsync(stream,s,slot,294);
+            else await SendAsync(stream,s,1,44,Packets.Fail(20),"watcher-box-keep44");
             if (CurrentPlayer(s))
             {
                 await PublishWatcherBalanceAsync(stream,s,"watcher-box-rejected2086");
@@ -73,7 +79,15 @@ public sealed partial class GameServer
             return;
         }
         ApplyTicketRow(s,result);
-        await SendGrowthUseAckAsync(stream,s,slot,item,body);
+        if(action)
+        {
+            var ack=new byte[8];
+            ack[0]=1;
+            BitConverter.GetBytes(slot).CopyTo(ack,1);
+            BitConverter.GetBytes(294u).CopyTo(ack,4);
+            await SendAsync(stream,s,1,507,ack,"watcher-box507");
+        }
+        else await SendGrowthUseAckAsync(stream,s,slot,item,body);
         await SendGrowthSupplyAsync(stream,s,slot,item);
         await PublishWatcherBalanceAsync(stream,s,"watcher-box2086");
         await ActivityFeedbackAsync(stream,s,$"凝视之光 +{GuidanceItems.Charge(item)}，当前 {CharStore.WatcherGauge(result)} / {CharStore.WatcherCap}。可在终末的引导选图时查看。");

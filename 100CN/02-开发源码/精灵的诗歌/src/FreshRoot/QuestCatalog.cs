@@ -63,6 +63,12 @@ public static partial class QuestCatalog
     public static List<uint> EffectiveCompleted(CharRow row)
     {
         var list = CharStore.GetCompletedQuests(row);
+        // A slot may have been opened by an older save or a GM operation.
+        // Suppress its two unlock quests without granting any quest rewards.
+        int slots=CharStore.GetEquipSlotStat(row);
+        foreach(var chain in AwakeningProfiles.SlotChains)
+            if((slots & EquipSlotBit(chain[1]))!=0 || list.Contains(chain[1]))
+                foreach(uint id in chain) if(!list.Contains(id)) list.Add(id);
         // Older saves predate [casecade clear]. Only the invisible scene
         // switches follow the completed main quest, without another payout.
         foreach (uint id in new uint[] { 6211, 6308, 6352 })

@@ -7,10 +7,10 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    private static bool LockedForCraft(JsonObject root, int slot)
+    private static bool LockedForCraft(JsonObject root, int slot, bool includePosition=true)
     {
         foreach (string name in new[] { "equipment_lock", "inventory_locks", "sort_lock" })
-            if (root[name] != null && (root[name] is not JsonObject map || map.ContainsKey(slot.ToString())))
+            if ((includePosition || name!=PositionProtection) && root[name] != null && (root[name] is not JsonObject map || map.ContainsKey(slot.ToString())))
                 return true;
         return false;
     }

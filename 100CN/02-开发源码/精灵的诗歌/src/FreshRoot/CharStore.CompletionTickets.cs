@@ -56,7 +56,9 @@ public sealed partial class CharStore {
   foreach(var chain in AwakeningProfiles.SlotChains)if(complete.Contains(chain[1])){
    slots |= QuestCatalog.EquipSlotBit(chain[1]);
   }
-  var accepted=GetAcceptedQuests(expected).Except(complete).ToList();
+  var closedSlots=AwakeningProfiles.SlotChains
+    .Where(chain=>(slots & QuestCatalog.EquipSlotBit(chain[1]))!=0).SelectMany(chain=>chain);
+  var accepted=GetAcceptedQuests(expected).Except(complete.Concat(closedSlots)).ToList();
   var skills=GetSkills(expected);SkillBranches.Grant(skills,GetGrowType(expected),expected.Level,expected.Job);
   string state=WithSkillsAndSpSpent(WithCompletedQuests(WithAcceptedQuests(expected.StateJson,accepted),complete),skills,GetSpSpent(expected));
   if(slots!=GetEquipSlotStat(expected))state=WithEquipSlotStat(state,slots);

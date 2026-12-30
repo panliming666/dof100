@@ -107,8 +107,21 @@ public sealed partial class CharStore {
 
  public CharRow SortPersonalCargo(CharRow expected,uint order){
   if(expected==null||order!=0)return null;
+  var state=PlanCargoSort(expected,GetCargoCapacity(expected));
+  return state==null ? null : state==expected.StateJson ? expected : CommitCharacterState(expected,state);
+ }
+ internal CharRow SortAccountCargo(CharRow expected,uint order){
+  if(expected==null||order!=0)return null;
+  var snapshot=AccountCargoSnapshot(expected.AccountId);
+  int capacity=snapshot["Capacity"]?.GetValue<int>()??0;
+  if(capacity<=0 || snapshot["Items"] is not JsonArray items)return null;
+  var projected=AccountCargoVirtual(expected,snapshot);
+  if(GetPersonalCargo(projected).Count!=items.Count)return null;
+  var plan=PlanCargoSort(projected,capacity);
+  return plan==null ? null : plan==projected.StateJson ? expected : FinishAccountCargoPlan(expected,snapshot,(plan,0)).Row;
+ }
+ internal static string PlanCargoSort(CharRow expected,int capacity){
   var items=GetPersonalCargo(expected).OrderBy(i=>i.ItemId).ThenBy(i=>i.Slot).ToArray();
-  int capacity=GetCargoCapacity(expected);
   if(items.Length>capacity||items.Any(i=>i.Slot<0||i.Slot>=capacity)||items.Select(i=>i.Slot).Distinct().Count()!=items.Length)return null;
   var root=JsonNode.Parse(expected.StateJson).AsObject();
   var ordered=items.ToList();
@@ -124,10 +137,10 @@ public sealed partial class CharStore {
   {
    merged=false;compact=ordered;mapping=originalMap;
   }
-  if(!merged&&mapping.All(pair=>pair.Key==pair.Value))return expected;
+  if(!merged&&mapping.All(pair=>pair.Key==pair.Value))return expected.StateJson;
   root["personal_cargo_items"]=new JsonArray(compact.Select(i=>(JsonNode)new JsonArray(mapping[131072+i.Slot]-131072,i.ItemId,i.Count)).ToArray());
   if(!MoveSortedAttributes(expected,root,mapping))return null;
-  return CommitCharacterState(expected,MoveAdventureTimes(expected,root.ToJsonString(),mapping));
+  return MoveAdventureTimes(expected,root.ToJsonString(),mapping);
  }
 
 }
@@ -143,12 +156,13 @@ public sealed partial class GameServer {
    if(body.Length<10||body.Length>22||BitConverter.ToUInt32(body,0)!=body.Length-4)throw new InvalidDataException();
    int at=4;list=SortField(body,ref at,16);uint category=SortField(body,ref at,24),order=SortField(body,ref at,32);
    if(at!=body.Length)throw new InvalidDataException();
-   if(CurrentPlayer(s)&&s.Phase=="Town")row=list==0?_store.SortInventory(s.Selected,category,order,out mergedMain):list==2?_store.SortPersonalCargo(s.Selected,order):list==46?_store.SortTalismanInventory(s.Selected,order):null;
+   if(CurrentPlayer(s)&&s.Phase=="Town")row=list==0?_store.SortInventory(s.Selected,category,order,out mergedMain):list==2?_store.SortPersonalCargo(s.Selected,order):list==12?_store.SortAccountCargo(s.Selected,order):list==46?_store.SortTalismanInventory(s.Selected,order):null;
   }catch(InvalidDataException){}
   if(row==null){await SendAsync(stream,s,1,20,SortAck(false,list),"sort20-rejected");return;}
   ApplyTicketRow(s,row);
   if(list==46)await SendAsync(stream,s,0,13,TalismanInventory(row),"sort-talisman13");
   else if(list==2)await SendAsync(stream,s,0,13,Packets.PersonalCargo13(row),"sort-cargo13");
+  else if(list==12)await SendAsync(stream,s,0,13,AccountCargo13(s),"sort-account-cargo13");
   else await SendAsync(stream,s,0,13,Packets.ItemMain13Town((uint)Math.Max(0,CharStore.GetGold(row)),CharStore.GetInventory(row),CharStore.GetExpansionExtraSlots(row),CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"sort-main13");
   await SendAsync(stream,s,1,20,SortAck(true,list),"sort20");
   if(list==0)await ReplayBagProtectionAsync(stream,s);

@@ -81,6 +81,7 @@ public sealed class GameSession
 	public bool Authed;
 
 	public int TicketProjectionCharacter;
+    internal readonly HashSet<uint> TrialReceipts=new();
 
     public byte[]? LastOculusCounts;
     public bool ChannelReconnect;

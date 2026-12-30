@@ -9,7 +9,7 @@ public static class AccountCargoPolicy {
   return attach is "[free]" or "[account]" || !unsealed&&attach is "[sealing]" or "[sealing trade]";}
 }
 public sealed partial class CharStore {
- private static readonly string[] CargoAttributes={"unsealed","durability","equipment_craft","change_ability",AdventureExpiry};
+ private static readonly string[] CargoAttributes={PositionProtection,"unsealed","durability","equipment_craft","change_ability",AdventureExpiry};
  public JsonObject AccountCargoSnapshot(string account){
   if(!PostgresUp){lock(_gate){var root=JsonNode.Parse(_file.AccountCargoItems.GetValueOrDefault(account,"{}"))!.AsObject();root["Capacity"]=_file.AccountCargoCapacity.GetValueOrDefault(account);root["Items"]??=new JsonArray();root["Gold"]??=0;return root;}}
   using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonNode.Parse(bytes)!.AsObject():new JsonObject{["Capacity"]=0,["Gold"]=0,["Items"]=new JsonArray()};

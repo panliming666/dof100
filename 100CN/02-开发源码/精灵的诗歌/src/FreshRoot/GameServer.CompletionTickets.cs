@@ -59,7 +59,7 @@ public sealed partial class GameServer {
   var before=_store.FindCharacter(s.Selected.Id);if(before==null)return;
   var complete=CharStore.GetCompletedQuests(before);
   var events=AwakeningProfiles.SlotChains.Where(c=>complete.Contains(c[1])).SelectMany(c=>c).ToArray();
-  if((CharStore.GetGrowType(before)>>4)==0&&events.Length==0){s.TicketProjectionCharacter=before.Id;return;}
+  if((CharStore.GetGrowType(before)>>4)==0&&events.Length==0&&(CharStore.GetEquipSlotStat(before)&19)==0){s.TicketProjectionCharacter=before.Id;return;}
   var updated=_store.ReconcileCompletionTickets(before);if(updated==null)return;
   ApplyTicketRow(s,updated);await ProjectCompletionTicketsAsync(stream,s,events);
  }

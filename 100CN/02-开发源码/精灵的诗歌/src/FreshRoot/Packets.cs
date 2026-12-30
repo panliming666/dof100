@@ -11124,6 +11124,15 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
+	internal static byte[] TrialAcceptAck(CharRow row,uint questId)
+    {
+        if(!CharStore.TryQuestRemainingWire(row,questId,out uint remaining))
+            throw new System.IO.InvalidDataException("Unsupported trial quest progress");
+        var ack=AcceptQuestAck(questId);
+        BitConverter.GetBytes(remaining).CopyTo(ack,3);
+        return ack;
+    }
+
 	public static byte[] GiveupQuestAck(uint questId)
 	{
 		List<byte> list = new List<byte> { 1 };

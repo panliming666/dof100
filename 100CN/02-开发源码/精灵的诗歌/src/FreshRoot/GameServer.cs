@@ -880,9 +880,10 @@ public sealed partial class GameServer
         await SendPetsAsync(stream,session);
         // The room already exists after readiness. Refresh appearance without
         // sending area23/areausers24 again, which rebuild the local actor.
+        // Match login readiness so appearance references already have inventory entries.
+        await SendAvatarInventoryAsync(stream, session);
         await SendAsync(stream, session, 0, 2, UserInfo637For(session, 2), "initial-avatar-summary");
         await SendAsync(stream, session, 0, 2, TownUserInfo549For(session), "initial-avatar-details");
-        await SendAvatarInventoryAsync(stream, session);
         await SendAsync(stream,session,0,1929,BitConverter.GetBytes(_store.UniqueGauge(session.Selected)),"avatar-gauge1929");
         await SendSwitchInventoryAsync(stream,session,"return-ready1361");
         // Both clients discarded their dungeon actors. Replay peers after the
@@ -943,7 +944,9 @@ public sealed partial class GameServer
 	// code meaning was not found in the decompile).
 	// Adventure shop slot tickets use the same PVF cooldown on C44 and C507.
 	// A repeat after successful completion must not consume another ticket.
-	private async Task HandleUseTicketAsync(Stream stream, GameSession s, byte[] body)
+	private const string PresetUnavailable="装扮预设橱窗扩展暂未开放，扩展券已保留。";
+
+    private async Task HandleUseTicketAsync(Stream stream, GameSession s, byte[] body)
 	{
 		if (!CurrentPlayer(s)) { _log.Write("DIAG ticket507-unauth"); return; }
 		if (body.Length != 19) { _log.Write($"DIAG ticket507-badbody len={body.Length}"); return; }
@@ -960,6 +963,25 @@ public sealed partial class GameServer
         if (await joust507) return;
         if (await HandleGrowthItemActionAsync(stream,s,body)) return;
         if(await HandleBattlePassContractAsync(stream,s,body))return;
+        if(BitConverter.ToUInt32(body,7)==220)
+        {
+            ushort presetSlot=BitConverter.ToUInt16(body,0);
+            if(CharStore.GetInventory(s.Selected).Any(i=>i.Slot==presetSlot && i.ItemId==490704493))
+            {
+                await SendTicket507FailAsync(stream,s,presetSlot,220);
+                await ActivityFeedbackAsync(stream,s,PresetUnavailable);
+                return;
+            }
+        }
+        if(BitConverter.ToUInt32(body,7)==294)
+        {
+            ushort boxSlot=BitConverter.ToUInt16(body,0);
+            var box=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==boxSlot);
+            if(!WatcherAction(body,box.ItemId))
+                await SendTicket507FailAsync(stream,s,boxSlot,294);
+            else await UseWatcherBoxAsync(stream,s,boxSlot,box.ItemId,body,true);
+            return;
+        }
 		int off = 0;
 		ushort slot = Wire.ReadU16(body, ref off);
 		byte zero0 = body[off++];
@@ -1637,6 +1659,12 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 44, Packets.Fail(20), "use-stackable-mismatch44");
 			return;
 		}
+        if(item.ItemId==490704493)
+        {
+            await SendAsync(stream,s,1,44,Packets.Fail(20),"preset-unavailable44");
+            await ActivityFeedbackAsync(stream,s,PresetUnavailable);
+            return;
+        }
         if(CharStore.IsJarContract(item.ItemId))
         {
             await ActivateJarContractAsync(stream,s,slot,instance,item.ItemId);
@@ -2606,6 +2634,7 @@ public sealed partial class GameServer
         if (op==1122) { await OpenKeyedNotebookAsync(stream,s,body);return; }
         if (op==102) { await HatchCreatureAsync(stream,s,body);return; }
         if (op==1787) { await HandleUniqueAvatarAsync(stream,s,body);return; }
+        if (op==17 && await TryJarContractChatAsync(stream,s,body)) return;
         if (op==17 && await TryEarringTradeAsync(stream,s,body)) return;
         if (op==17 && await TryGrowthRegistrationAsync(stream,s,body)) return;
         if (op==17 && await TryStormChatAsync(stream,s,body)) return;
@@ -3209,6 +3238,7 @@ public sealed partial class GameServer
             s.Expedition=null;
             s.ExpeditionView=null;
             s.TicketProjectionCharacter = 0;
+            s.TrialReceipts.Clear();
             // DIAG blade-song-channel: 选角先做满100/活动结束转换；仍限制中的活动角色
             // 不能进特殊频道（etc [system constraints] [move special channel]）。
             // 普通频道放行，专属城镇落点由核心线处理。
@@ -3781,6 +3811,17 @@ public sealed partial class GameServer
                 break;
             }
 			bool alreadyAccepted31 = s.AcceptedQuests.Contains(noti);
+            // The trial parent auto-registers its seven steps. An echoed C31 must
+            // not replay a new acceptance, refocus the guide or run a save again.
+            bool trial=noti==SiroccoTrials.Parent || EpicQuests.RequiredSubs(SiroccoTrials.Parent).Contains((uint)noti);
+            if (trial && alreadyAccepted31)
+            {
+                // Auto-added children have not received a C31 yet. Confirm each
+                // once with its real remaining count, then suppress echoes.
+                if(s.TrialReceipts.Add(noti))
+                    await SendAsync(stream,s,1,31,Packets.TrialAcceptAck(s.Selected,noti),"trial-ack-only31");
+                break;
+            }
             var priorChalice=noti==5654 && !alreadyAccepted31 ? s.Selected : null;
 			if (!alreadyAccepted31) s.AcceptedQuests.Add(noti);
             EpicQuests.AddNextSteps(s.AcceptedQuests, CharStore.GetCompletedQuests(s.Selected));
@@ -3795,7 +3836,8 @@ public sealed partial class GameServer
                 await ExplainWeddingAsync(stream,s,noti);
 			if (noti==17004 && CurrentPlayer(s))
                 ApplyTicketRow(s,_store.SyncAccountQuests(s.Selected));
-            await SendAsync(stream, s, 1, 31, Packets.AcceptQuestAck(noti), "ack-accept31");
+            if(trial)s.TrialReceipts.Add(noti);
+            await SendAsync(stream, s, 1, 31, trial ? Packets.TrialAcceptAck(s.Selected,noti) : Packets.AcceptQuestAck(noti), "ack-accept31");
             if (noti==2636) await ActivityFeedbackAsync(stream,s,"穿戴耳环 · 在黑市南瓜球身边用普通聊天输入“耳环询价”，确认后可补齐精炼的时空石。");
             if (SoulTournament.Lesson(noti) && !alreadyAccepted31)
                 await ActivityFeedbackAsync(stream,s,"单人对练 · "+LessonHint(s.Selected,noti));
@@ -3853,6 +3895,7 @@ public sealed partial class GameServer
             }
             var priorAbandon=s.Selected;
             ApplyTicketRow(s, abandoned);
+            s.TrialReceipts.IntersectWith(s.AcceptedQuests);
             if (num37==5654)
                 await SendQuestInventoryChangesAsync(stream,s,priorAbandon,abandoned);
             s.PendingStoryWalk=null;
@@ -4505,6 +4548,11 @@ public sealed partial class GameServer
             if(MiangCatalog.Current.FindDungeon(trialDungeon)!=null)
             {
                 await SendAsync(stream,s,1,16,Packets.Fail(20),"miang-compass-required16");
+                if(CurrentPlayer(s) && s.Phase=="Town")
+                {
+                    await SendCompassesAsync(stream,s);
+                    await ActivityFeedbackAsync(stream,s,"未央幻境 · 请在云珂处放入司南后入场。任务获得的1阶司南礼盒需要先打开。");
+                }
                 break;
             }
             OperationHope.Run hope=null;
@@ -4514,6 +4562,8 @@ public sealed partial class GameServer
                    !CharStore.HopeUnlocked(s.Selected))
                 {
                     await SendAsync(stream,s,1,16,Packets.Fail(20),"hope-requirements16");
+                    if(CurrentPlayer(s))await ActivityFeedbackAsync(stream,s,CharStore.HopeUnlocked(s.Selected)
+                        ? "代号希望 · 请先退出特殊队伍。" : "代号希望 · 需要达到95级并完成「追击佧修派」。");
                     break;
                 }
                 hope=OperationHope.Plan(s.Selected,Random.Shared);
@@ -4818,6 +4868,18 @@ public sealed partial class GameServer
                 ? _store.PrepareQuestDungeon(entryBefore,s.DungeonId,
                     entryRule is { Difficulty: >=0 } ? entryRule.Difficulty : s.DungeonDifficulty, entryRule, Activities, FestivalDiscount(s),ringStone,ordinaryFatigue) : null;
             if(entryAfter==null){
+                if(hope!=null)
+                {
+                    s.DungeonId=0;
+                    s.DungeonDifficulty=0;
+                    await SendAsync(stream,s,1,16,Packets.Fail(20),"hope-entry-rejected16");
+                    if(CurrentPlayer(s))
+                    {
+                        await RefreshHopeAsync(stream,s);
+                        await ActivityFeedbackAsync(stream,s,CharStore.HopeEntryProblem(s.Selected,DateTimeOffset.UtcNow));
+                    }
+                    break;
+                }
                 if(expeditionEntry!=null)
                 {
                     s.DungeonId=0;

@@ -104,6 +104,38 @@ internal static class ServiceRepairCases
         void Sql(string sql){using var db=new MySqlConnection(MySqlNativeStorage.Connection(cfg));db.Open();using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
         Seed(root=>{root["tutorial_finished"]=true;root["gold"]=10000;root["cera"]=10000;root["expert_job"]=new JsonObject{["id"]=3,["level"]=1,["exp"]=0,["machine_level"]=1,["durability"]=300};});
         var preJar=s.Selected!.StateJson;
+        Seed(root=>root["inventory"]=new JsonArray(new JsonArray(71,490704493,1)));
+        var preset=new byte[19];preset[0]=71;BitConverter.GetBytes(220u).CopyTo(preset,7);
+        await Send(507,preset);
+        check(!Ack(507) && CharStore.GetInventory(store.FindCharacter(role.Id)!).Single()==(71,490704493L,1L),
+            "unsupported preset expansion responds and retains the voucher");
+        Seed(root=>root["inventory"]=new JsonArray(new JsonArray(71,490022949,1)));
+        var charge=new byte[19];charge[0]=71;BitConverter.GetBytes(294u).CopyTo(charge,7);
+        await Send(507,charge);
+        check(Ack(507) && Frames().Any(x=>x.Op==2086) && CharStore.WatcherGauge(store.FindCharacter(role.Id)!)==30000 &&
+              CharStore.GetInventory(s.Selected!).Count==0,"watcher native 507 credits once and consumes box");
+        await Send(507,charge);
+        check(!Ack(507) && CharStore.WatcherGauge(store.FindCharacter(role.Id)!)==30000,"watcher stale slot replay");
+        Seed(root=>{root["watcher_gauge"]=280000;root["inventory"]=new JsonArray(new JsonArray(71,490022949,1));});
+        await Send(507,charge);
+        check(!Ack(507) && CharStore.WatcherGauge(store.FindCharacter(role.Id)!)==280000 &&
+            CharStore.GetInventory(s.Selected!).Single().Count==1,"watcher overflow keeps box");
+        Seed(root=>{root["inventory_expansion_stage"]=1;root["inventory"]=new JsonArray(new JsonArray(42,100180675,1));});
+        await Send(705,[0,42,0]);
+        check(Ack(705),"expanded equipment position can be pinned");
+        await Send(267,[0,42,0]);
+        check(Ack(267),"expanded equipment position can be security locked");
+        check(store.MovePersonalCargo(s.Selected!,true,42,0,1,100180675).Row==null,"equipment safety lock still blocks deposit");
+        await Send(268,[0,42,0]);
+        var deposited=store.MovePersonalCargo(s.Selected!,true,42,0,1,100180675).Row;
+        check(deposited!=null && !CharStore.LockedInBag(deposited,42),"transfer releases only source sort pin");
+        Refresh();
+        await Send(705,[2,0,0]);
+        check(Ack(705) && CharStore.LockedInBag(store.FindCharacter(role.Id)!,131072),"personal storage pin persists");
+        await Send(706,[2,0,0]);
+        check(Ack(706) && !CharStore.LockedInBag(store.FindCharacter(role.Id)!,131072),"personal storage unpin");
+        s.Selected=(CharRow)commit.Invoke(store,[s.Selected,preJar])!;
+        Refresh();
         Seed(root=>root["inventory"]=new JsonArray(new JsonArray(9,100050949,1),new JsonArray(65,31,2)));
         await Send(267,[0,9,0]);
         check(Ack(267) && Frames().Any(f=>f.Op==251) && CharStore.LockedInBag(store.FindCharacter(role.Id)!,9),
@@ -119,6 +151,102 @@ internal static class ServiceRepairCases
         check(Ack(44) && CharStore.GetInventory(store.FindCharacter(role.Id)!).Any(x=>x.ItemId==31 && x.Count==1) &&
             store.PremiumExpirations(account).GetValueOrDefault((byte)22)>DateTimeOffset.UtcNow.AddDays(2).ToUnixTimeSeconds(),
             "bag contract consumes one and persists entitlement");
+        s.Selected=(CharRow)commit.Invoke(store,[s.Selected,preJar])!;
+        Refresh();
+        foreach(var (contract,name) in new[]{(31,"使用霸王契约"),(44,"使用达人契约"),(2660409,"使用成长契约"),(10000388,"使用晶之契约")})
+        {
+            Seed(root=>root["inventory"]=new JsonArray(new JsonArray(65,contract,2)));
+            var entitlement=PremiumContracts.Rules[contract];
+            var baseline=Math.Max(DateTimeOffset.UtcNow.ToUnixTimeSeconds(),store.PremiumExpirations(account).GetValueOrDefault(entitlement.Type));
+            using var msg=new MemoryStream();
+            using var writer=new BinaryWriter(msg);
+            writer.Write(new byte[]{2,0,0,0,0,0,0});
+            NativeSocialText.Write(writer,name,12);
+            await Send(17,msg.ToArray());
+            check(CharStore.GetInventory(store.FindCharacter(role.Id)!).Single().Count==1 &&
+                store.PremiumExpirations(account).GetValueOrDefault(entitlement.Type)>=baseline+259200,
+                "town redemption consumes one and extends three days "+contract);
+        }
+        Seed(root=>{
+            root["inventory"]=new JsonArray(new JsonArray(65,490710858,1));
+            root["gold"]=3000000;
+            root["personal_cargo_items"]=new JsonArray(new JsonArray(0,100180675,1));
+        });
+        s.Selected=store.CreateAccountCargo(s.Selected!)!;Refresh();
+        s.Selected=store.UpgradeAccountCargo(s.Selected!)!;Refresh();
+        check(store.AccountCargoCapacity(account)==8,"open synthetic shared cargo");
+        s.Selected=store.BuyAccountCargo(s.Selected!,100534,100)!;Refresh();
+        check(store.AccountCargoCapacity(account)==16,"expand synthetic shared cargo to 16");
+        await Send(705,[2,0,0]);
+        check(Ack(705),"personal first pin before shared move");
+        s.Selected=store.MoveAccountCargo(s.Selected!,true,65,0,1,490710858).Row;Refresh();
+        await Send(705,[12,0,0]);
+        check(Ack(705) && Frames().Any(f=>f.Op==705 && f.Body[1]==12) &&
+            CharStore.LockedInBag(CharStore.AccountCargoVirtual(s.Selected!,store.AccountCargoSnapshot(account)),131072),
+            "shared pin persisted on list 12");
+        await Send(706,[12,0,0]);
+        check(Ack(706) && CharStore.LockedInBag(s.Selected!,131072) &&
+            !CharStore.LockedInBag(CharStore.AccountCargoVirtual(s.Selected!,store.AccountCargoSnapshot(account)),131072),
+            "personal and shared pin isolation");
+        Refresh();
+        var firstCargo=store.MoveAccountCargo(s.Selected!,false,0,65,1,490710858);
+        check(firstCargo.Row!=null && CharStore.GetInventory(firstCargo.Row).Contains((65,490710858L,1L)),
+            "shared cargo first slot withdraw after 16-slot expansion and reload");
+        Refresh();
+        Seed(root=>{
+            root["inventory"]=new JsonArray(new JsonArray(65,490710143,1),new JsonArray(66,490710144,1),new JsonArray(67,490710145,1));
+            root["accepted_quests"]=new JsonArray(674,675,2635);
+            root["completed_quests"]=new JsonArray();
+            root["ex_equip_slot_stat"]=0;
+        });
+        s.AcceptedQuests=CharStore.GetAcceptedQuests(s.Selected!);
+        foreach(byte pos in new byte[]{65,66,67})
+        {
+            s.LastTicketUse=DateTimeOffset.MinValue;
+            var body=new byte[19];body[0]=pos;body[7]=130;
+            await Send(507,body);
+            check(Ack(507) && Frames().Any(x=>x.Op==21) && Frames().Any(x=>x.Op==342),
+                "slot ticket sends updated offer list and completions "+pos);
+        }
+        Refresh();
+        check(CharStore.GetEquipSlotStat(s.Selected!)==19 &&
+            new uint[]{674,649,675,650,2635,2636}.All(CharStore.GetCompletedQuests(s.Selected!).Contains) &&
+            CharStore.GetAcceptedQuests(s.Selected!).Count==0,"all three unlock chains survive reload");
+        Seed(root=>{
+            root["accepted_quests"]=new JsonArray(8736,8737,8738,8739,8740,8741,8742,8743);
+            root["completed_quests"]=new JsonArray(12312);
+        });
+        s.AcceptedQuests=CharStore.GetAcceptedQuests(s.Selected!);
+        foreach(ushort quest in Enumerable.Range(8736,8).Select(i=>(ushort)i))
+        {
+            string saved=s.Selected!.StateJson;
+            await Send(31,[0,0,(byte)quest,(byte)(quest>>8)]);
+            var receipt=Frames().Single(x=>x.Op==31);
+            check(receipt.Body[0]==1 && CharStore.TryQuestRemainingWire(s.Selected!,quest,out var remaining) &&
+                BitConverter.ToUInt32(receipt.Body,3)==remaining && Frames().All(x=>x.Op!=561),
+                "trial auto-accept confirms progress once "+quest);
+            await Send(31,[0,0,(byte)quest,(byte)(quest>>8)]);
+            check(Frames().All(x=>x.Op is not (31 or 561)) && saved==store.FindCharacter(role.Id)!.StateJson,
+                "trial echo suppressed without a new quest snapshot "+quest);
+        }
+        s.Selected=(CharRow)commit.Invoke(store,[s.Selected,preJar])!;
+        Refresh();
+        s.AcceptedQuests=CharStore.GetAcceptedQuests(s.Selected!);
+        foreach(var (method,token,kind) in new[]{("StartSiroccoRaidAsync",10316036,10),("StartOzmaRaidAsync",490021188,8)})
+        {
+            Seed(root=>root["inventory"]=new JsonArray(new JsonArray(65,token,1)));
+            s.Anton=new AntonRaid{Id=101,CharacterId=role.Id,RaidType=(byte)kind};
+            memory.SetLength(0);
+            await Invoke(method,memory,s,Array.Empty<byte>(),(ushort)658);
+            var sequence=Frames();
+            check(Ack(658) && sequence.Where(f=>f.Op is 658 or 578 or 574 or 581 or 583 or 584)
+                .Select(f=>(int)f.Op).SequenceEqual(new[]{658,578,574,581,583,584}) &&
+                BitConverter.ToUInt32(sequence.Single(f=>f.Op==584).Body,1)>0 &&
+                CharStore.GetInventory(store.FindCharacter(role.Id)!).Single().ItemId==token,
+                "solo raid publishes state before countdown and defers payment "+kind);
+            s.Anton=null;s.Ozma=null;s.Sirocco=null;s.SpecialRunKind=0;s.SpecialRunPartyId=0;
+            s.PartyId=0;
+        }
         s.Selected=(CharRow)commit.Invoke(store,[s.Selected,preJar])!;
         Refresh();
         var beforeShop=s.Selected!.StateJson;

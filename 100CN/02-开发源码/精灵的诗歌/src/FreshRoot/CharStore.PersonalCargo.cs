@@ -25,11 +25,11 @@ public sealed partial class CharStore {
   var target=deposit?cargo:bag;
   if(source.Count(i=>i.Slot==sourceSlot)!=1||target.Select(i=>i.Slot).Distinct().Count()!=target.Count)return(null,0);
   var item=source.Single(i=>i.Slot==sourceSlot);
-  if(LockedForCraft(originalState,deposit?sourceSlot:131072+sourceSlot))return(null,0);
+  if(LockedForCraft(originalState,deposit?sourceSlot:131072+sourceSlot,includePosition:false))return(null,0);
   if(deposit && GetCraftState(expected).GetValueOrDefault(sourceSlot) is { GrowthUntil: > 0 } temporary &&
      temporary.Item == item.ItemId) return(null,0);
   if(item.ItemId<=0||item.ItemId!=expectedItem||item.Count<count||
-     deposit&&(sourceSlot<3||sourceSlot is >=177 and <=232||LockedInBag(expected,sourceSlot)))return(null,0);
+     deposit&&(sourceSlot<3||sourceSlot is >=177 and <=232))return(null,0);
   var category=CategoryRange(item.ItemId).Start;
   if(deposit&&category==177)return(null,0);
   bool gear=category==9;
@@ -76,6 +76,13 @@ public sealed partial class CharStore {
   SetMondayWeek(root,MondayCargoWeek,cargo.Any(i=>MondayCashItem(i.ItemId)));
   SetMonthlyStamp(root,MonthCargoKey,cargo.Any(i=>MonthlyCashItem(i.ItemId)));
   int from=deposit?sourceSlot:131072+sourceSlot,to=deposit?131072+targetSlot:targetSlot;
+  // An explicit transfer is allowed for a sort pin, never an equipment lock.
+  // Keep the pin on any remainder, clear it when the source becomes empty.
+  if(item.Count==count && root[PositionProtection] is JsonObject pins)
+  {
+   pins.Remove(from.ToString());
+   if(pins.Count==0)root.Remove(PositionProtection);
+  }
   if(gear&&!MoveSortedAttributes(expected,root,new Dictionary<int,int>{[from]=to}))return(null,0);
   string state=root.ToJsonString();
   if(SharedStone(item.ItemId))

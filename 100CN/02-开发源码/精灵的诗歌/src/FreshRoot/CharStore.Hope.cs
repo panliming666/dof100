@@ -48,6 +48,20 @@ public sealed partial class CharStore
         return packet;
     }
 
+    internal static string HopeEntryProblem(CharRow row,DateTimeOffset now)
+    {
+        var root=JsonNode.Parse(NormalizeFatigueState(row.StateJson,now))!.AsObject();
+        if(root.ContainsKey(HopeQueue))return "代号希望 · 请先领取上一局的翻牌奖励。";
+        int need=GmPanelRates.Cost(HopeCost);
+        if(ReadCount(root,"fatigue")<need)return $"代号希望 · 进入需要{need}点疲劳，当前疲劳不足。";
+        if(TryHopeUsage(root,now,out var used) && !GmPanelRates.UnlimitedEntries)
+        {
+            if(used.Weekly>=HopeWeekLimit)return "代号希望 · 本周入场次数已用完。";
+            if(used.Daily>=HopeDailyLimit)return "代号希望 · 今日入场次数已用完。";
+        }
+        return "代号希望 · 入场状态未能保存，请重新选图。";
+    }
+
     internal CharRow? EnterHope(CharRow row,Guid ticket,int maze,DateTimeOffset now)
     {
         var state=PlanHopeEntry(row,ticket,maze,now);

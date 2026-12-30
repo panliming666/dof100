@@ -21,11 +21,15 @@ public sealed partial class CharStore
         var gold = GetGold(row);
         foreach (var (list, slot, count) in lines)
         {
+            detail = $"第{sold.Count+1}件的格位或数量已变更，请重新选择。";
             if (list != 0 || slot < 3 || count == 0 || !seen.Add(slot) ||
-                LockedForCraft(root,slot) || bag.Count(i=>i.Slot==slot)!=1) return false;
+                bag.Count(i=>i.Slot==slot)!=1) return false;
             int index = bag.FindIndex(x => x.Slot == slot);
             if (index < 0) return false;
             var item = bag[index];
+            string label = $"第{sold.Count+1}件（编号{item.ItemId}）";
+            if (LockedForCraft(root,slot)) { detail=label+"已锁定。"; return false; }
+            detail = label+"不可出售或数量不符。";
             // Only the trading system may credit time stones. Also blocks shortcut sales.
             if (item.ItemId == TerraniumCN.Stone || ModCatalog.HiddenCollectionCoin(item.ItemId) ||
                 ModCatalog.ProtectedCoinGift(item.ItemId)) return false;
@@ -67,9 +71,10 @@ public sealed partial class CharStore
                 && GetCraftState(row).GetValueOrDefault(slot) is { GrowthUntil: > 0 } temporary
                 && temporary.Item == item.ItemId && temporary.GrowthUntil>System.DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (freeRelic) unit=0;
-            if ((!freeRelic && unit <= 0) || (gear && (count != 1 || item.Count != 1))) return false;
+            if (!freeRelic && unit <= 0) { detail=label+"没有有效售价。"; return false; }
+            if (gear && (count != 1 || item.Count != 1)) return false;
             long credit = (long)unit * count;
-            if (credit > int.MaxValue - gold - total) return false;
+            if (credit > int.MaxValue - gold - total) { detail="出售后金币将超过上限。"; return false; }
             total += credit;
             sold.Add($"{slot}:{item.ItemId}x{count}@{unit}");
             if (item.Count > count)

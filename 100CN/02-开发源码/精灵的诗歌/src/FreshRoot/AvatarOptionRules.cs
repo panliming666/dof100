@@ -38,6 +38,8 @@ public static class AvatarOptionRules {
   }
   // Elf Aria: the four shared aurora resources are filed under swordman,
   // but each equipment script explicitly declares [usable job] [all].
+  // The pass aura is also [all]; its model path alone only lists jobs 0 and 9.
+  rules[401590149]=new Rule(["all"],[]);
   for(long id=401590160;id<=401590163;id++) rules[id]=new Rule(["all"],[]);
   return rules;
  });

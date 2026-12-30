@@ -83,8 +83,48 @@ public sealed partial class CharStore
         return root.ToJsonString();
     }
 
-    internal CharRow? SetProtection(CharRow row,ushort op,ushort slot)
+    internal static string? PlanCargoPin(CharRow row,ushort op,ushort slot,int capacity)
     {
+        if(op is not (705 or 706) || slot>=capacity)return null;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        if(root[PositionProtection]!=null && root[PositionProtection] is not JsonObject)return null;
+        var pins=root[PositionProtection] as JsonObject ?? new JsonObject();
+        string key=(131072+slot).ToString();
+        if(op==705)
+        {
+            var items=GetPersonalCargo(row).Where(x=>x.Slot==slot).ToArray();
+            if(items.Length!=1 || items[0].Count<1)return null;
+            if(root[PositionProtection]==null)root[PositionProtection]=pins;
+            pins[key]=items[0].ItemId;
+        }
+        else if(pins.Remove(key) && pins.Count==0)root.Remove(PositionProtection);
+        return root.ToJsonString();
+    }
+
+    internal CharRow? SetProtection(CharRow row,ushort op,ushort slot,byte list=0)
+    {
+        if(list==2)
+        {
+            var plan=PlanCargoPin(row,op,slot,GetCargoCapacity(row));
+            return plan==null?null:plan==row.StateJson?row:CommitCharacterState(row,plan);
+        }
+        if(list==12)
+        {
+            var snapshot=AccountCargoSnapshot(row.AccountId);
+            var projected=AccountCargoVirtual(row,snapshot);
+            var plan=PlanCargoPin(projected,op,slot,snapshot["Capacity"]?.GetValue<int>()??0);
+            if(plan==null)return null;
+            if(plan==projected.StateJson)return row;
+            var updated=snapshot.DeepClone().AsObject();
+            var attrs=(updated["Attributes"]??=new JsonObject()).AsObject();
+            var saved=JsonNode.Parse(plan)![PositionProtection] as JsonObject;
+            var pins=new JsonObject();
+            if(saved!=null)foreach(var pair in saved)
+                if(int.TryParse(pair.Key,out int key)&&key is >=131072 and <196608)pins[pair.Key]=pair.Value?.DeepClone();
+            attrs[PositionProtection]=pins;
+            return CommitAccountCargoItems(row,row.StateJson,snapshot,updated);
+        }
+        if(list!=0)return null;
         var next=PlanProtection(row,op,slot);
         return next==null ? null : next==row.StateJson ? row : CommitCharacterState(row,next);
     }
@@ -92,6 +132,32 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
+    // Some CN100 contract templates do not issue C44 when right-clicked.
+    // Normal town chat offers explicit one-item redemption of existing stock.
+    private async Task<bool> TryJarContractChatAsync(Stream stream,GameSession s,byte[] body)
+    {
+        if(body.Length!=23 || body[0] is not (2 or 3) || s.Phase!="Town" ||
+           s.Selected is not {} before || !CurrentPlayer(s))return false;
+        int offset=7;
+        if(!NativeSocialText.Read(body,ref offset,12,out var text) || offset!=body.Length)return false;
+        long item=text switch {
+            "使用霸王契约"=>31, "使用达人契约"=>44, "使用成长契约"=>2660409, "使用晶之契约"=>10000388, _=>0
+        };
+        if(item==0)return false;
+        var entry=CharStore.GetInventory(before).FirstOrDefault(i=>i.ItemId==item && i.Count>0 &&
+            CharStore.AllowedBagPosition(before,item,i.Slot) && !CharStore.LockedInBag(before,i.Slot));
+        if(entry.ItemId==0 || _store.UseJarContract(before,(ushort)entry.Slot,item) is not {} after)
+        {
+            await ActivityFeedbackAsync(stream,s,"未使用契约，请检查背包中的3天契约和物品锁。");
+            return true;
+        }
+        ApplyTicketRow(s,after);
+        await SendCraftChangesAsync(stream,s,before);
+        await SendPremiumContractsAsync(stream,s);
+        await ActivityFeedbackAsync(stream,s,$"已{text[2..]}，有效期增加3天。");
+        return true;
+    }
+
     private async Task ActivateJarContractAsync(Stream stream,GameSession s,ushort slot,uint instance,long item)
     {
         var before=s.Selected!;
@@ -114,37 +180,51 @@ public sealed partial class GameServer
     {
         slot=0;
         if(op is not (267 or 268 or 705 or 706) || (body.Length!=3 && body.Length!=(op==268?16:8)) ||
-           body[0]!=0 || body.AsSpan(3).IndexOfAnyExcept((byte)0)>=0)return false;
+           (body[0]!=0 && !(body[0] is 2 or 12 && op is 705 or 706)) || body.AsSpan(3).IndexOfAnyExcept((byte)0)>=0)return false;
         slot=BitConverter.ToUInt16(body,1);
         return true;
     }
 
-    internal static byte[] ProtectionReply(ushort slot)=>[1,0,(byte)slot,(byte)(slot>>8),0,0,0,0];
+    internal static byte[] ProtectionReply(ushort slot,byte list=0)=>[1,list,(byte)slot,(byte)(slot>>8),0,0,0,0];
     internal static byte[] ProtectionState(ushort slot,bool locked)=>
         [1,0,0,(byte)slot,(byte)(slot>>8),locked?(byte)1:(byte)0,0,0];
 
     private async Task HandleBagProtectionAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
         if(!CurrentPlayer(s) || s.Phase!="Town" || !ReadProtection(op,body,out var slot) ||
-           _store.SetProtection(s.Selected!,op,slot) is not {} after)
+           _store.SetProtection(s.Selected!,op,slot,body[0]) is not {} after)
         {
             await SendAsync(stream,s,1,op,Packets.Fail(20),"bag-protection-reject");
             return;
         }
         ApplyTicketRow(s,after);
-        await SendAsync(stream,s,1,op,ProtectionReply(slot),"bag-protection");
+        await SendAsync(stream,s,1,op,ProtectionReply(slot,body[0]),"bag-protection");
         if(op is 267 or 268)await SendAsync(stream,s,0,251,ProtectionState(slot,op==267),"equipment-lock251");
+    }
+
+    private async Task ReplayCargoPinsAsync(Stream stream,GameSession s,byte list,JsonObject pins,
+        System.Collections.Generic.List<(int Slot,long ItemId,long Count)> items)
+    {
+        foreach(var item in items)
+            if(item.Slot is >=0 and <=65535 && pins[(131072+item.Slot).ToString()] is JsonValue v &&
+                v.TryGetValue<long>(out var template) && template==item.ItemId)
+                await SendAsync(stream,s,1,705,ProtectionReply((ushort)item.Slot,list),"cargo-position-restore705");
     }
 
     private async Task ReplayBagProtectionAsync(Stream stream,GameSession s)
     {
         var row=s.Selected!;
+        var account=_store.AccountCargoSnapshot(row.AccountId);
+        if(account["Attributes"]?[CharStore.PositionProtection] is JsonObject shared)
+            await ReplayCargoPinsAsync(stream,s,12,shared,CharStore.GetPersonalCargo(CharStore.AccountCargoVirtual(row,account)));
         if(!row.StateJson.Contains(CharStore.EquipmentProtection,StringComparison.Ordinal) &&
            !row.StateJson.Contains(CharStore.PositionProtection,StringComparison.Ordinal))return;
         var state=JsonNode.Parse(row.StateJson)!;
         foreach(var key in new[]{CharStore.EquipmentProtection,CharStore.PositionProtection})
         {
             if(state[key] is not JsonObject locks)continue;
+            if(key==CharStore.PositionProtection)
+                await ReplayCargoPinsAsync(stream,s,2,locks,CharStore.GetPersonalCargo(row));
             foreach(var entry in locks)
             {
                 if(!ushort.TryParse(entry.Key,out var slot) || slot is <3 or >360)continue;
