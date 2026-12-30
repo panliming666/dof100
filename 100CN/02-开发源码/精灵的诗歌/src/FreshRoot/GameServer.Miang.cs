@@ -10,6 +10,8 @@ namespace FreshRoot;
 public sealed partial class MiangRunState
 {
     public Guid Admission { get; }
+    internal bool SelectorClosed { get; set; }
+    internal DateTimeOffset LastSceneRetry { get; set; }
     public MiangCatalog.CompassDef Compass { get; }
     public MiangCatalog.FloorDef Floor { get; }
     public MiangCatalog.DungeonTemplate Template { get; }
@@ -346,6 +348,23 @@ public sealed partial class GameServer
             {
                 byte action = body[0];
                 int slot = BitConverter.ToInt32(body, 1);
+                // A solo client still displaying the gate may try to place a
+                // second ticket after closing the selector. Reject that placement
+                // and restore only the already paid scene, never the debit.
+                if (action==0 && slot is >=0 and <=99 && CurrentPlayer(s) &&
+                    s.MiangRun is {SelectorClosed:true,Compass.Party:false} pending &&
+                    pending.AwaitingFirstLoad(s) && pending.OwnerCharId==s.Selected!.Id &&
+                    DateTimeOffset.UtcNow-s.DungeonEnteredAt>=TimeSpan.FromSeconds(2) &&
+                    DateTimeOffset.UtcNow-pending.LastSceneRetry>=TimeSpan.FromSeconds(5))
+                {
+                    pending.LastSceneRetry=DateTimeOffset.UtcNow;
+                    await SendAsync(stream,s,1,1782,MiangDungeonAck(4,action,slot),"miang-retry-decline-place");
+                    await ActivityFeedbackAsync(stream,s,"未央幻境 · 正在恢复上次入场，未扣新的司南和疲劳值。");
+                    await SendAsync(stream,s,0,5,Packets.DungeonPermission5(s.DungeonId),"miang-retry-op5");
+                    await SendMiangFirstSceneAsync(stream,s,pending);
+                    _log.Write($"DIAG miang-retry-scene char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} pending=C37");
+                    return;
+                }
                 if (action == 0) // Place
                 {
                     if (s.Phase!="Town" || s.MiangRun!=null || slot < 0 || slot > 99) { await SendAsync(stream, s, 1, 1782, MiangDungeonAck(4, action, slot), "miang-place-badslot"); return; }
@@ -607,12 +626,7 @@ public sealed partial class GameServer
             await SendAsync(ms,m,0,5,Packets.DungeonPermission5(m.DungeonId),"miang-dgn-op5");
             await SendAsync(ms,m,0,2,DungeonUserInfo637For(m),"miang-dgn-userinfo637");
             await SendAsync(ms,m,0,2,DungeonUserInfo549For(m),"miang-dgn-userinfo549");
-            byte[] info28 = Packets.DungeonInfo(m.DungeonId, m.DungeonDifficulty);
-            info28[7] = run.Maze;
-            info28[8] = (byte)run.Template.BossX;
-            info28[9] = (byte)run.Template.BossY;
-            await SendAsync(ms, m, 0, 28, info28, "miang-dgn-info28");
-            await SendAsync(ms, m, 0, 29, StartMapFor(m, firstMap, null), "miang-dgn-startmap29");
+            await SendMiangFirstSceneAsync(ms,m,instances[i]);
             await SendAsync(ms,m,0,36,FatiguePacketFor(m),"miang-fatigue36");
             await SendAsync(ms,m,0,120,S100LogBytes.TownOp120Noti.ToArray(),"miang-scene120");
             await SendAsync(ms,m,0,14,Packets.WornSnapshot13(m.Selected!),"miang-worn14");
@@ -627,6 +641,16 @@ public sealed partial class GameServer
             // The ordinary C37 handler alone promotes DungeonSelect to Dungeon.
         }
         _log.Write($"DIAG miang-entry-sent map={firstMap} pending=C37 char={s.Selected!.Id} dungeon={def.DungeonId} floor={def.Floor} party={def.Party} members={members.Length} special={def.Special} damaged={def.Damaged}");
+    }
+
+    private async Task SendMiangFirstSceneAsync(Stream ms, GameSession m, MiangRunState run)
+    {
+        byte[] info28 = Packets.DungeonInfo(m.DungeonId, m.DungeonDifficulty);
+        info28[7] = run.Maze;
+        info28[8] = (byte)run.Template.BossX;
+        info28[9] = (byte)run.Template.BossY;
+        await SendAsync(ms, m, 0, 28, info28, "miang-dgn-info28");
+        await SendAsync(ms, m, 0, 29, StartMapFor(m, m.MapId, null), "miang-dgn-startmap29");
     }
 
     private async Task<bool> HandleMiangRoomMoveAsync(Stream stream, GameSession s, byte[] body)

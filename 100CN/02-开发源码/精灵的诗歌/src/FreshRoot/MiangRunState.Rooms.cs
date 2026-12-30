@@ -26,8 +26,13 @@ public sealed partial class MiangRunState
 
     private bool IsBoss(int index) => Template.Rooms[index].X==Template.BossX && Template.Rooms[index].Y==Template.BossY;
 
-    internal bool Active(GameSession s) =>
-        s.MiangRun==this && s.Phase=="Dungeon" && s.DungeonId==Compass.DungeonId &&
+    internal bool Active(GameSession s) => s.Phase=="Dungeon" && OwnsRoom(s);
+
+    internal bool AwaitingFirstLoad(GameSession s) =>
+        s.Phase=="DungeonSelect" && s.Room==0 && !Cleared && !s.SettlementStarted && OwnsRoom(s);
+
+    private bool OwnsRoom(GameSession s) =>
+        s.MiangRun==this && s.DungeonId==Compass.DungeonId &&
         s.DungeonDifficulty==Compass.Difficulty && s.Selected is {} row && row.Id==_member &&
         s.Account==row.AccountId && s.Room>=0 && s.Room<Template.Rooms.Length &&
         Template.Rooms[s.Room].MapId==s.MapId && _defeated.TryGetValue(s.Room,out var dead) &&

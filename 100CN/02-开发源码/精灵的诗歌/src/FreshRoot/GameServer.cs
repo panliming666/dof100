@@ -4187,6 +4187,14 @@ public sealed partial class GameServer
 			break;
 		}
 		case 132:
+            // Closing the old selector does not abandon a paid C1782 run.
+            // A town transition here also makes the following C37 fail.
+            if (s.MiangRun is {} paid && (paid.AwaitingFirstLoad(s) || paid.Active(s)))
+            {
+                if (s.Phase=="DungeonSelect") paid.SelectorClosed=true;
+                _log.Write($"DIAG miang-selector-closed132 char={s.Selected!.Id} dungeon={s.DungeonId} map={s.MapId} phase={s.Phase}");
+                break;
+            }
 			if ((object)s.Selected != null)
 			{
 				await SendTownAreaAsync(stream, s);

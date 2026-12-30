@@ -103,7 +103,7 @@ internal static class ServiceRepairCases
         async Task Invoke(string method,params object[] arguments)=>await (Task)typeof(GameServer).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(game,arguments)!;
         void Sql(string sql){using var db=new MySqlConnection(MySqlNativeStorage.Connection(cfg));db.Open();using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
         Seed(root=>{root["tutorial_finished"]=true;root["gold"]=10000;root["cera"]=10000;root["expert_job"]=new JsonObject{["id"]=3,["level"]=1,["exp"]=0,["machine_level"]=1,["durability"]=300};});
-        async Task CheckMiangEntry()
+        async Task CheckMiangEntry(int dungeon)
         {
             var original=s.Selected!;
             var originalSession=s;
@@ -117,7 +117,7 @@ internal static class ServiceRepairCases
             try
             {
                 var catalog=MiangCatalog.Current;
-                var ticket=catalog.CompassesByItemId.Values.First(c=>c.DungeonId==400000199 && !c.Party && !c.Damaged);
+                var ticket=catalog.CompassesByItemId.Values.First(c=>c.DungeonId==dungeon && !c.Party && !c.Damaged);
                 var raw=catalog.CreateCompassRaw(ticket.ItemId,new Random(22));
                 var reserve=catalog.CreateCompassRaw(ticket.ItemId,new Random(45));
                 Seed(root=>{
@@ -130,6 +130,9 @@ internal static class ServiceRepairCases
                     BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(14),slot);
                     return frame;
                 }
+                await Send(132,[]);
+                check(Frames().Any(f=>f.Op==23) && Frames().Any(f=>f.Op==24) && s.Phase=="Town",
+                    "ordinary uncommitted selector cancel still restores town");
                 var initial=s.Selected!;
                 await Send(1782,Action1782(2,4));
                 check(Frames().Single(f=>f.Op==1782).Body[1]!=0 && store.FindCharacter(role.Id)!.StateJson==initial.StateJson,
@@ -150,8 +153,8 @@ internal static class ServiceRepairCases
                 var permission=Frame(5);
                 var start=Frame(29);
                 var compassDelta=entry.First(f=>f.Op==14).Body;
-                check(permission.Length==7 && permission[6]==1 && BitConverter.ToUInt32(permission,2)==400000199 &&
-                    BitConverter.ToUInt32(Frame(28),0)==400000199 && BitConverter.ToUInt32(start,14)==s.MapId &&
+                check(permission.Length==7 && permission[6]==1 && BitConverter.ToUInt32(permission,2)==dungeon &&
+                    BitConverter.ToUInt32(Frame(28),0)==dungeon && BitConverter.ToUInt32(start,14)==s.MapId &&
                     start[13]==1 && Frame(1926).SequenceEqual(state) && Frame(1782) is {Length:16} ack &&
                     ack[0]==1 && ack[1]==0 && ack[5]==2 && BitConverter.ToUInt32(ack,6)==4,
                     "Miang N5 authorizes actual N28 dungeon, N29 starts its first map and C1782 identifies slot 4");
@@ -160,13 +163,39 @@ internal static class ServiceRepairCases
                     BitConverter.ToUInt32(compassDelta,5)==uint.MaxValue && JadeInventory.ReadCompasses(charged).Single().Slot==6 &&
                     s.Phase=="DungeonSelect" && s.MiangRun!=null && !s.MiangRun.Active(s),
                     "only committed ticket is removed, combat waits for C37");
+                var admitted=s.MiangRun!;
+                var firstMap=s.MapId;
+                await Send(132,[]);
+                check(!Frames().Any(f=>f.Op is 23 or 24 or 132) && s.Phase=="DungeonSelect" && s.MiangRun==admitted,
+                    "late C132 after C1782 must not send town before first C37");
+                await Send(35,[26,0,79,1,5,0,0]);
+                check(s.Phase=="DungeonSelect" && s.MapId==firstMap && s.MiangRun==admitted,
+                    "town movement queued behind C132 leaves the paid room intact");
                 await Send(1782,Action1782(0,6));
                 await Send(1782,Action1782(2,4));
                 check(store.FindCharacter(role.Id)!.StateJson==charged.StateJson && !Frames().Any(f=>f.Op==29),
                     "retries while loading cannot debit another compass or fatigue");
+                s.DungeonEnteredAt=DateTimeOffset.UtcNow.AddSeconds(-11);
+                await Send(1782,Action1782(0,6));
+                var resumed=Frames();
+                check(resumed.Single(f=>f.Op==1782).Body[1]!=0 && !resumed.Any(f=>f.Op is 23 or 24 or 27 or 14 or 36) &&
+                    resumed.Single(f=>f.Op==5).Body.SequenceEqual(permission) &&
+                    resumed.Single(f=>f.Op==28).Body.SequenceEqual(Frame(28)) &&
+                    resumed.Single(f=>f.Op==29).Body.SequenceEqual(start) && s.MiangRun==admitted &&
+                    store.FindCharacter(role.Id)!.StateJson==charged.StateJson,
+                    "retry after selector close restores identical scene without opening another selector or charging");
+                await Send(1782,Action1782(0,6));
+                check(!Frames().Any(f=>f.Op==29) && store.FindCharacter(role.Id)!.StateJson==charged.StateJson,
+                    "rapid repeated place cannot restart the loading scene or spend another ticket");
                 await Send(37,[]);
                 check(Ack(37) && Frames().Any(f=>f.Op==30) && s.MiangRun!.Active(s),
                     "Miang C37 confirms admission and activates first room");
+                await Send(132,[]);
+                check(admitted.Active(s) && !Frames().Any(f=>f.Op is 23 or 24 or 132),
+                    "stale selector cancellation cannot leave an active Miang room");
+                await Send(42,[]);
+                check(Ack(42) && s.Phase=="Town" && s.MiangRun==null && Frames().Any(f=>f.Op==24),
+                    $"explicit C42 can still leave paid Miang dungeon {dungeon}");
                 check(catalog.CompassesByItemId.Values.All(c=>BitConverter.ToUInt32(Packets.DungeonPermission5((uint)c.DungeonId),2)==c.DungeonId)
                     && Packets.DungeonPermission5(7115).SequenceEqual(S100LogBytes.DungeonOp5),
                     "permission projection covers all compass tiers and retains normal 7115 bytes");
@@ -179,7 +208,8 @@ internal static class ServiceRepairCases
                 Refresh();
             }
         }
-        await CheckMiangEntry();
+        await CheckMiangEntry(400000199);
+        await CheckMiangEntry(400000189);
         var contractDraws=FestivalRules.Goods.Concat(FestivalRules.Lucky.SelectMany(g=>g.Items))
             .Where(g=>PremiumContracts.Rules.ContainsKey(g.Item)).ToArray();
         check(contractDraws.Length==8 && contractDraws.All(g=>GameServer.BoxJarContract(g).Item!=g.Item),
