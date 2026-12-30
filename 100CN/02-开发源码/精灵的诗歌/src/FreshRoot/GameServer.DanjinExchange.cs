@@ -262,7 +262,7 @@ public sealed partial class GameServer
         clock.ClassicReminder=batch.Revision;
         MarkClassicReply(stream,clock);
         await SendAsync(stream,s,1,1956,reply,"danjin-jar1956");
-        static bool ContractBox(long item)=>item is >=10088649 and <=10088651 or >=10150916 and <=10150919;
+        static bool ContractBox(long item)=>item is 490700043 or 490700040 or 490700037 or >=10150916 and <=10150919;
         if(batch.Draws.Any(d=>ContractBox(d.Goods.Item) || ContractBox(d.Item.Item)))
             await ActivityFeedbackAsync(stream,s,"土罐 · 右键使用契约礼盒，按原奖励时长生效。3天晶之契约拆为3个1天礼盒。");
     }

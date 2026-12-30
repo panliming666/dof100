@@ -163,6 +163,19 @@ public sealed partial class GameServer {
    _ => false
   };
  }
+ // The CN inn lacks the weekly commission director. Meet him only while
+ // the player is in the inn with an accepted quest. C34 still owns hand-in.
+ private async Task MeetWeeklyDirectorAsync(Stream stream, GameSession s, bool publish=true){
+  const uint quest=8734;
+  if(s.Phase!="Town" || !DestinyCN.AtInn(s) || !CurrentPlayer(s) || s.Selected.Level<96 ||
+     !s.AcceptedQuests.Contains(quest) || NpcQuests.Destination(quest)!=400001083 ||
+     AwakeningDialogue.Ready(s.Selected,quest))return;
+  var met=_store.MeetQuestNpc(s.Selected,quest);
+  if(met==null)return;
+  ApplyTicketRow(s,met);
+  if(publish)await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(met,s.AcceptedQuests),met),"weekly-director561");
+  await ActivityFeedbackAsync(stream,s,"每周任务 · 已在赛丽亚旅馆会见事务所所长，请在任务手册中交付委托。");
+ }
  private async Task HandleQuestNpcAsync(Stream stream,GameSession s,ushort quest,byte[] body){
   var row=NpcQuestSession(s,quest)&&WorldTreeStory.CanSpeak(s,quest)&&body[^1]==0&&(quest!=6229||IsOculusChannel(s)&&s.Town==81&&s.Area==3)?_store.MeetQuestNpc(s.Selected,quest):null;
   if(row==null){await SendAsync(stream,s,1,33,Packets.Fail(7),"npc-quest33-rejected");return;}

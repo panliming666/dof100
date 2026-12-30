@@ -200,7 +200,8 @@ public sealed partial class GameServer {
   if (forest!=null)
   {
       await UpdateAdventureProgressAsync(stream,s);
-      await ActivityFeedbackAsync(stream,s,$"森中仙灵 · {forest.Name} ×{BitConverter.ToUInt32(body,4)} 已放入背包。");
+      string hint=result.Item is 490710873 or 490710874 ? "右键开启礼盒后果实存入账号共用材料。" : "";
+      await ActivityFeedbackAsync(stream,s,$"森中仙灵 · {forest.Name} ×{BitConverter.ToUInt32(body,4)} 已放入背包。"+hint);
   }
   if (miangReceipt.Length!=0)
   {

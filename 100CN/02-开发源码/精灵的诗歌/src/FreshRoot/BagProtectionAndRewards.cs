@@ -35,17 +35,20 @@ public sealed partial class CharStore
     // Native right click needs a booster, not the underlying CERA entitlement.
     internal static (long Box,int Units) JarContractBox(long item)=>item switch
     {
-        30=>(10088649,1),43=>(10088650,1),2660703=>(10088651,1),10000391=>(10150919,1),
+        // The 10088649..51 boosters have unresolved name/explain keys in CN100.
+        // These localized boosters have identical one-day benefits and trade flags.
+        30 or 10088649=>(490700043,1),43 or 10088650=>(490700040,1),
+        2660703 or 10088651=>(490700037,1),10000391=>(10150919,1),
         31=>(10150916,1),44=>(10150917,1),2660409=>(10150918,1),
         10000388=>(10150919,3), // the native crystal booster grants one day
         _=>(item,1)
     };
-    internal static bool IsJarContract(long item)=>JarContractBox(item).Box!=item;
+    internal static bool IsJarContract(long item)=>PremiumContracts.Rules.ContainsKey(item) && JarContractBox(item).Box!=item;
 
     internal static string? PlanJarContracts(CharRow row)
     {
         var bag=GetInventory(row);
-        if(!bag.Any(i=>IsJarContract(i.ItemId)))return null;
+        if(!bag.Any(i=>JarContractBox(i.ItemId).Box!=i.ItemId))return null;
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         bool changed=false;
         for(int i=0;i<bag.Count;i++)

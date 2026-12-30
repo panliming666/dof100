@@ -42,7 +42,8 @@ public sealed partial class GameServer {
   var random=SiroccoRandom.Current(s);
   if (random?.Boss.Id==map) custom=random.Guards(map);
   var pkt=Packets.StartMap(map,523124044u,dead,wisdomType,custom,visitor:CrowVisitFor(s,map,dead),
-      raidBossPlacement:random?.Boss.Id==map ? random.Anchor : null);
+      raidBossPlacement:random?.Boss.Id==map ? random.Anchor : null,
+      eventPlacements:s.MiangRun?.EventPlacements.GetValueOrDefault(s.Room));
   if (s.MiangRun!=null)
   {
    var r=s.MiangRun.Template.Rooms.FirstOrDefault(rm=>rm.Index==s.Room && (uint)rm.MapId==map);

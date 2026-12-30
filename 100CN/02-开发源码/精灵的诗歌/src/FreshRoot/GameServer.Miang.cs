@@ -27,6 +27,7 @@ public sealed partial class MiangRunState
     public uint NextDropKey { get; set; } = 60000;
     public ushort NextDropScene { get; set; } = 600;
 
+    internal readonly Dictionary<int, Dictionary<ushort,uint>> EventPlacements = new();
     public Dictionary<int, (ushort Actor, uint Code, byte Level, byte Type, byte Special, byte Ai)[]> RoomMonsters { get; } = new();
     public Dictionary<int, Dictionary<ushort, string>> MonsterRoles { get; } = new();
 
@@ -78,6 +79,9 @@ public sealed partial class MiangRunState
             var map = cat.FindMap(r.MapId);
             var list = new List<(ushort Actor, uint Code, byte Level, byte Type, byte Special, byte Ai)>();
             var roles = new Dictionary<ushort, string>();
+            // Event slots and fixed map placements are separate. Keep the original
+            // event index across re-entry even after earlier actors have died.
+            var points = EventPlacements[r.Index] = new();
             ushort actor = 403;
 
             if (map != null)
@@ -108,6 +112,7 @@ public sealed partial class MiangRunState
                 for (int i = 0; i < nCommon && Template.Common.Length > 0; i++)
                 {
                     uint code = (uint)Template.Common[rng.Next(Template.Common.Length)];
+                    points[actor] = 10000u + (uint)i;
                     list.Add((actor, code, basisLvl, 0, 0, 255));
                     roles[actor] = "common";
                     actor++;
@@ -118,12 +123,14 @@ public sealed partial class MiangRunState
             {
                 byte option=beasts[altar];
                 list.Add((actor,VillainCode(option),(byte)Template.BasisLevel,2,0,255));
+                points[actor] = 10000u;
                 roles[actor++]="villain";
             }
             else if(altar>=beasts.Length && altar<beasts.Length+followers && Template.Follower.Length>0)
             {
                 uint code=(uint)Template.Follower[rng.Next(Template.Follower.Length)];
                 list.Add((actor,code,(byte)Template.BasisLevel,2,0,255));
+                points[actor] = 10000u;
                 roles[actor++]="follower";
             }
 

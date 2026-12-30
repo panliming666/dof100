@@ -22,5 +22,6 @@ public sealed partial class GameServer
         await SendAsync(stream,session,0,23,Packets.UserArea((uint)session.Selected.Id,session.Town,session.Area,session.X,session.Y,session.Dir),"town-transition23");
         await SendAsync(stream,session,0,24,Packets.AreaUsersSelf(session.Town,session.Area,(uint)session.Selected.Id,session.X,session.Y,session.Dir),"town-transition24");
         session.Phase="Town";
+        await MeetWeeklyDirectorAsync(stream,session);
     }
 }

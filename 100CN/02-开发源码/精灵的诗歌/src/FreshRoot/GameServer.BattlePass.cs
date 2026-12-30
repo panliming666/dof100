@@ -421,7 +421,8 @@ public sealed partial class GameServer
         const string source="探险记";
         async Task Reject(string reason,bool sync=true)
         {
-            await SendAsync(stream,s,1,1768,Packets.Fail(20),"battlepass-rejected1768");
+            bool single = body.Length==19 && body[13]==0;
+            await SendAsync(stream,s,1,1768,new byte[]{0,(byte)(single?1:0),0},"battlepass-rejected1768");
             if (sync && CurrentPlayer(s) && s.Selected.Id==before.Id && BattlePassOpen())
             {
                 // Reload the committed state. The local copy may already have
@@ -446,6 +447,7 @@ public sealed partial class GameServer
         { await Reject("当前日期早于已保存记录，请校准服务端时间后重试",false); return; }
         BattlePassRefresh(st);
         var rewards=new List<(int Item,int Count)>();
+        int granted=0, skipped=0;
         if (mode==2)
         {
             if (st.Level!=100 || st.Experience<10000 || track>1)
@@ -466,6 +468,7 @@ public sealed partial class GameServer
             if (mode==1 && (level!=st.Level || track!=(st.Premium?1:0)))
             { await Reject("探险等级或资格已变化，请重新点全部领取"); return; }
 
+            var simulated=CharStore.GetInventory(before);
             for (int lv=mode==0?level:1;lv<=level;lv++)
             {
                 foreach (int tr in mode==0 ? new[]{(int)track} : st.Premium ? new[]{0,1} : new[]{0})
@@ -475,14 +478,27 @@ public sealed partial class GameServer
                     if ((st.Claimed[index]&bit)!=0) continue;
                     var rows=BattlePassCatalog.RewardsForLevel(lv).Where(r=>r.Track==tr).ToArray();
                     if (rows.Length==0) continue;
+                    // A bitmap bit represents the entire track/level. A full tab
+                    // must not block later rows that fit existing stacks or other tabs.
+                    if (mode==1)
+                    {
+                        var trial=simulated.ToList();
+                        if (rows.Any(r=>!CharStore.PlaceInBag(before,trial,r.Item,r.Count,out _,
+                              gear:CharStore.IsKnownEquipment(r.Item))))
+                        {
+                            skipped++;
+                            continue;
+                        }
+                        simulated=trial;
+                    }
+                    granted++;
                     foreach (var r in rows) rewards.Add((r.Item,r.Count));
                     st.Claimed[index]|=(byte)bit;
                 }
             }
             if (rewards.Count==0)
             {
-                await SendItemMain13Async(stream,s);
-                await Reject(mode==0 && BattlePassCatalog.RewardsForLevel(level).Any(r=>r.Track==track)
+                await Reject(skipped>0 ? $"背包空间不足，{skipped} 档奖励仍可领取" : mode==0 && BattlePassCatalog.RewardsForLevel(level).Any(r=>r.Track==track)
                     ? "本档奖励已领取，本次没有重复发放" : "目前没有可领取的奖励");
                 return;
             }
@@ -503,12 +519,16 @@ public sealed partial class GameServer
         }
         ApplyTicketRow(s,saved);
         if (mode==2) s.LastPassBonusAt=Environment.TickCount64;
-        // N14 carries final slot counts for both new and merged stacks.
-        await SendQuestInventoryChangesAsync(stream,s,before,saved);
+        // Release the native claim dialog before refreshing the committed bag.
         await SendAsync(stream,s,1,1768,new byte[]{1},"battlepass-ack1768");
+        if (mode==1) await SendItemMain13Async(stream,s);
+        else await SendQuestInventoryChangesAsync(stream,s,before,saved);
         await SendBattlePassProjectionAsync(stream,s,st);
         string title=mode==0 ? $"探险记 {(track==0?"初级":"高级")}{level}级" : source;
-        await PublishBagReceiptAsync(stream,s,$"{title} · {saved.Name}",before,saved,PassItemName);
+        if (mode==1)
+            await ActivityFeedbackAsync(stream,s,$"探险记 · 已领取 {granted} 档奖励。"+
+                (skipped==0 ? "" : $"背包空间不足，剩余 {skipped} 档可整理后再领。"));
+        else await PublishBagReceiptAsync(stream,s,$"{title} · {saved.Name}",before,saved,PassItemName);
         _log.Write($"DIAG battlepass-reward-granted char={saved.Id} mode={mode} track={track} level={level} items=[{string.Join(",",rewards.Select(r=>r.Item+"x"+r.Count))}]");
     }
 

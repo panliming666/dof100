@@ -4,6 +4,21 @@ using System.Linq;
 using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
+ internal static bool EvildomIntermediate(GameSession s) =>
+  s.SpecialRunKind==5 && s.Evildom!=null && !EvildomRun.Final(s.DungeonId);
+ // Run on the normal session tick. Never hold up a socket or recurse from
+ // the synthetic C46/C42 dispatch used to finish other members of the party.
+ private async Task ReturnClearedSectorAsync(GameSession s){
+  if(_specialDispatch.Value!=null || s.PartyId==0 || s.SpecialRunPartyId!=s.PartyId ||
+     !await _partyGate.WaitAsync(0))return;
+  try{
+   var party=SpecialMembers(s);
+   if(!EvildomIntermediate(s) || !EvildomPartyCleared(s,party) ||
+      !await FinishEvildomRewardsAsync(party))return;
+   await ReturnEvildomPartyAsync(party,"evildom-sector");
+   _log.Write($"DIAG evildom-sector-return party={s.PartyId} members={party.Length}");
+  }finally{_partyGate.Release();}
+ }
  private static bool EvildomPartyCleared(GameSession s,GameSession[] party)=>
   party.Length>0&&party.Length==s.SpecialRunMembers&&s.Evildom!=null&&s.Evildom.Cleared.Contains(s.DungeonId)&&
   party.All(p=>p.Phase=="Dungeon"&&p.DungeonId==s.DungeonId&&p.SettlementStarted&&ReferenceEquals(p.Evildom,s.Evildom));
@@ -18,6 +33,10 @@ public sealed partial class GameServer {
    if(!p.SettlementPublished)await SpecialDispatchAsync(p,"evildom-transition",46,Array.Empty<byte>());
    if(p.TransportFailed)continue;
    if (CharStore.UsesSavedRaidCard(p) && !p.SettlementPublished) return (byte)index;
+   if (EvildomIntermediate(p)) {
+    if (!p.SettlementPublished) return (byte)index;
+    continue;
+   }
    if (!p.FreeCardClaimed) {
     p.CardLayoutReady=true;
     bool claimed=false;

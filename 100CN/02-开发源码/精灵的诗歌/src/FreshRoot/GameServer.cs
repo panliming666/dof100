@@ -2371,6 +2371,7 @@ public sealed partial class GameServer
 		await SendPcRoomBuffAsync(stream,s,"town-473",DateTimeOffset.UtcNow);
         await PublishAuctionServicesAsync(stream,s);
 		s.Phase = "Town";
+        await MeetWeeklyDirectorAsync(stream,s);
         await SendSwitchInventoryAsync(stream,s,"town-1361");
         if(s.Selected!=null)await ReplayBagProtectionAsync(stream,s);
         s.TownAvatarRefreshPending = false;
@@ -2420,7 +2421,7 @@ public sealed partial class GameServer
         var before=s.Selected;
         // C21 / C680 等会在成功回执时更新本地计数。记录交易前的共享余额，
         // 在对应回执之后用已提交的绝对值收尾，包括已耗尽的最后一个材料。
-        FestivalMaterials? walletBefore = op is 21 or 44 or 95 or 680 or 681 && CurrentPlayer(s)
+        FestivalMaterials? walletBefore = op is 21 or 44 or 95 or 160 or 510 or 680 or 681 && CurrentPlayer(s)
             ? _store.AdventureMaterials(s.Account).Festival : null;
         if (op is 4 or 7) { s.SeriaEntryTown=0; s.SeriaDoorSentUntil=0; }
         await DispatchCoreAsync(stream,s,remote,op,body,rubyFrom72);
@@ -3830,6 +3831,7 @@ public sealed partial class GameServer
                 ApplyTicketRow(s,_store.SyncAccountQuests(s.Selected));
             if(trial)s.TrialReceipts.Add(noti);
             await SendAsync(stream, s, 1, 31, trial ? Packets.TrialAcceptAck(s.Selected,noti) : Packets.AcceptQuestAck(noti), "ack-accept31");
+            if (noti==8734) await MeetWeeklyDirectorAsync(stream,s,publish:false);
             if (noti==2636) await ActivityFeedbackAsync(stream,s,"穿戴耳环 · 在黑市南瓜球身边用普通聊天输入“耳环询价”，确认后可补齐精炼的时空石。");
             if (SoulTournament.Lesson(noti) && !alreadyAccepted31)
                 await ActivityFeedbackAsync(stream,s,"单人对练 · "+LessonHint(s.Selected,noti));
@@ -6164,7 +6166,7 @@ public sealed partial class GameServer
             }
             EnsureCardRound(s);
             // EnsureCardRound freezes rewards for every member before anyone sees N35.
-            if(s.MiangRun!=null || s.DungeonId==100000151u || WatcherDungeons.Handles(s.DungeonId) || StoryEntry.NoResultCard(s.DungeonId))s.FreeCardClaimed=true;
+            if(EvildomIntermediate(s) || s.MiangRun!=null || s.DungeonId==100000151u || WatcherDungeons.Handles(s.DungeonId) || StoryEntry.NoResultCard(s.DungeonId))s.FreeCardClaimed=true;
             if(s.CardRound!=null)s.CardRound.Rewards[CardMemberSlot(s)]=s.CardEquipment;
 			// Native result rank is U8 at offset 10 (42+7*n / 46+7*n).
 			byte rankPoint = clearScore;
@@ -6206,7 +6208,8 @@ public sealed partial class GameServer
             if (counted!=null) await GuildClearAsync(stream,s,oldLevel46,clearExp);
 			_log.Write($"DIAG op46-settle id={s.Selected.Id} dungeon={s.DungeonId} clearExp={clearExp} totalExp={newTotalExp} rank={rankPoint} elapsedMs={elapsedMs}");
 			// Native result state must be installed before experience/reward projection.
-			await SendAsync(stream, s, 0, 34, Packets.PlayResult((ushort)s.Selected.Id, (uint)elapsedMs, rankPoint,CardMembers(s).Select(p=>(ushort)p.Selected.Id).ToArray()), "settle-play34");
+            if (EvildomIntermediate(s)) s.AutoCardDue=DateTimeOffset.UtcNow.AddSeconds(2);
+            else await SendAsync(stream, s, 0, 34, Packets.PlayResult((ushort)s.Selected.Id, (uint)elapsedMs, rankPoint,CardMembers(s).Select(p=>(ushort)p.Selected.Id).ToArray()), "settle-play34");
 			await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)newLevel, newTotalExp, (ushort)AvailableSp(s, newLevel)), "settle-exp37");
 			var clearMaterials = s.Grief!=null ? s.Grief.Display
                 : s.CardRound is { HopeCounts.Count:>0 } hopeRound
@@ -6234,7 +6237,9 @@ public sealed partial class GameServer
 				? CardMembers(s).Select((p,i)=>(i,p.ExileTalismanRewards)).ToDictionary(x=>x.i,x=>x.ExileTalismanRewards)
 				: null;
             uint paidCost = NoPaidCard(s) ? 0u : SettlementCardRound.PaidCost;
-			await SendAsync(stream, s, 0, 35, Packets.ClearReward(clearExp,s.CardEquipment,CardMemberSlot(s),s.CardRound!.Rewards,clearMaterials,s.CardRound.Gold,s.CardRound.PaidRewards,paidCost,clearGroup5), "settle-clear35");
+            // The intermediate sectors still settle XP and objectives, but N35 opens a flip screen.
+            if (!EvildomIntermediate(s))
+                await SendAsync(stream, s, 0, 35, Packets.ClearReward(clearExp,s.CardEquipment,CardMemberSlot(s),s.CardRound!.Rewards,clearMaterials,s.CardRound.Gold,s.CardRound.PaidRewards,paidCost,clearGroup5), "settle-clear35");
 			await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "settle-quest561");
             if (s.JoannPotionClears < joannBefore) await JoannReceiptAsync(stream,s);
 			if (newLevel > oldLevel46)
@@ -6251,6 +6256,7 @@ public sealed partial class GameServer
             await HandleTournamentCardAsync(stream,s,op,body);
             break;
 		case 69:
+            if (EvildomIntermediate(s)) break;
             if (s.Altar!=null || s.ForestRun != null || RubyFloor03.Managed(s.DungeonId)) break;
             if (s.SoulTournament != null) break;
 			if (!s.SettlementPublished || s.Phase != "Dungeon" || body.Length != 0)

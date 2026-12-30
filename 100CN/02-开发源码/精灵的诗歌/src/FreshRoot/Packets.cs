@@ -11979,7 +11979,8 @@ public static partial class Packets
 	// DIAG fix-cleared-room: exclude actors already killed in this run so a
 	// cleared room stays empty when the player walks back into it.
 	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null,
-        (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null,uint? raidBossPlacement=null)
+        (ushort Actor,uint Code,byte Level,ushort Anchor)? visitor=null,uint? watcherPlacement=null,uint? raidBossPlacement=null,
+        IReadOnlyDictionary<ushort,uint>? eventPlacements=null)
 	{
 		List<byte> list = new List<byte>();
 		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
@@ -12019,7 +12020,9 @@ public static partial class Packets
 			Wire.PutU16(list, phase);
 			// APC 和普通怪物由客户端分表索引。重进房间时仍使用原始序号。
 			var actor = monsters[i];
-			uint? placement = PlacementIndex(mapId, actor.Item1);
+			uint eventIndex = 0;
+			bool dynamicSpawn = eventPlacements?.TryGetValue(actor.Item1, out eventIndex) == true;
+			uint? placement = dynamicSpawn ? eventIndex : PlacementIndex(mapId, actor.Item1);
             if (placements!=null && actor.Item4==3)
                 placement=raidBossPlacement ?? RubyFloor03.BossAnchor(mapId,actor.Item1,actor.Item4) ?? placement;
             if (visitor is {} extra && actor.Item1==extra.Actor)
@@ -12039,7 +12042,7 @@ public static partial class Packets
 			PutU8(list, 0);
 			PutU8(list, monsters[i].Item5);
 			PutU8(list, monsters[i].Item6);
-			Wire.PutU32(list, NativeMonsterTeam(mapId,triggerActor));
+			Wire.PutU32(list, dynamicSpawn ? 100u : NativeMonsterTeam(mapId,triggerActor));
 			PutU8(list, phase==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);
 		}
 		PutZ(list, 3);

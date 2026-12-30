@@ -21,7 +21,7 @@ public sealed class SettlementCardRound {
  public SettlementCardRound(GameSession[] members){Members=members;PaidRewards=members.Select((p,i)=>(i,Item:DungeonRewards.Card(p.Selected.Level))).ToDictionary(x=>x.i,x=>x.Item);Gold=members.Select((p,i)=>(i,Amount:(uint)Random.Shared.Next(Math.Max(1,p.Selected.Level)*170,Math.Max(1,p.Selected.Level)*230+1))).ToDictionary(x=>x.i,x=>x.Amount);Rewards=members.Select((p,i)=>(i,p.CardEquipment)).ToDictionary(x=>x.i,x=>x.CardEquipment);}
 }
 public sealed partial class GameServer {
- private static bool NoOrdinaryCard(GameSession s) => s.MiangRun!=null || s.SpecialRunKind==6 ||
+ private static bool NoOrdinaryCard(GameSession s) => EvildomIntermediate(s) || s.MiangRun!=null || s.SpecialRunKind==6 ||
      StoryEntry.NoResultCard(s.DungeonId) ||
      s.SpecialRunKind==7 && !ExileRun.Final(s.DungeonId);
  // All fifteen normal, guide and solo Exile scripts say [gold card use] 0.
@@ -206,6 +206,11 @@ public sealed partial class GameServer {
   if(s.Expedition!=null || s.ExpeditionView!=null) await ExpeditionClockAsync(stream,s);
   if(s.Land!=null){await LandClockAsync(stream,s);return;}
   if(s.SoulRush!=null){await SoulRushClockAsync(stream,s);return;}
+  if(EvildomIntermediate(s)){
+   if(s.Phase=="Dungeon" && s.SettlementPublished && s.AutoCardDue!=default && now>=s.AutoCardDue)
+    await ReturnClearedSectorAsync(s);
+   return;
+  }
   var due=s.CardRound?.Deadline??s.AutoCardDue;
   if(due==default||now<due||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady)return;
   bool changed=false;var round=s.CardRound;

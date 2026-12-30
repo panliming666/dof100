@@ -78,7 +78,7 @@ public sealed partial class CharStore
             foreach(var grant in grants??Array.Empty<(int Item,int Count)>())
             {
                 // Respect the actual unlocked inventory and each reward's stack limit.
-                // An incomplete "claim all" must preserve the entire claim bitmap.
+                // Commit all selected rows and their claim bits atomically.
                 if (grant.Item<=0 || grant.Count<=0) return null;
                 if (!PlaceInBag(expected,inventory,grant.Item,grant.Count,out _,gear:IsKnownEquipment(grant.Item)))
                 {

@@ -44,7 +44,19 @@ public sealed partial class GameServer {
  }
  private async System.Threading.Tasks.Task UpgradeAccountCargoAsync(System.IO.Stream stream,GameSession s,byte[] body){
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==0?_store.UpgradeAccountCargo(s.Selected):null;
-  if(row==null){await SendAsync(stream,s,1,306,Packets.Fail(20),"account-cargo-upgrade-rejected306");return;}
+  if(row==null){
+   // Error 20 maps to the robot placement limit in this client's C306 dialog.
+   await SendAsync(stream,s,1,306,Packets.Fail(1),"account-cargo-upgrade-rejected306");
+   if(CurrentPlayer(s) && s.Phase=="Town"){
+    string reason=_store.AccountCargoCapacity(s.Account) switch {
+     1=>"本次需要 200 万金币。",
+     16 or 24=>"本次需要 4000 个可用的无色小晶块，请检查材料数量和锁定状态。",
+     _=>"请重新打开金库，核对当前扩容档位和所需道具。"
+    };
+    await ActivityFeedbackAsync(stream,s,"账号金库 · 扩容未成功，"+reason);
+   }
+   return;
+  }
   ApplyTicketRow(s,row);await SendAsync(stream,s,1,306,new byte[]{1},"account-cargo-upgraded306");await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");
  }
  // CN100 N13 sets the absolute capacity but does not relayout an open vault.

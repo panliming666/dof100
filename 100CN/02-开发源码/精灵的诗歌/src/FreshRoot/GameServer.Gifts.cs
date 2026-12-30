@@ -251,7 +251,8 @@ public sealed partial class GameServer
         if (fruit>0)
         {
             await UpdateAdventureProgressAsync(stream,s);
-            await ActivityFeedbackAsync(stream,s,$"世界树果实 ×{fruit} 已存入账号共用材料，可到赛丽亚房间的森中仙灵处兑换。");
+            int balance=_store.AdventureMaterials(s.Account).Count(ForestFestival.Fruit);
+            await ActivityFeedbackAsync(stream,s,$"世界树果实 +{fruit}，账号共用材料现有 {balance} 个，可在森中仙灵处兑换。");
         }
         if(plan.Source is AeternaStory.EquipmentBox or 490019786 && ExpeditionTown(s) &&
             _store.ExpeditionProfile(updated) is {} expeditionProfile)

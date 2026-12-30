@@ -103,6 +103,102 @@ internal static class ServiceRepairCases
         async Task Invoke(string method,params object[] arguments)=>await (Task)typeof(GameServer).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(game,arguments)!;
         void Sql(string sql){using var db=new MySqlConnection(MySqlNativeStorage.Connection(cfg));db.Open();using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
         Seed(root=>{root["tutorial_finished"]=true;root["gold"]=10000;root["cera"]=10000;root["expert_job"]=new JsonObject{["id"]=3,["level"]=1,["exp"]=0,["machine_level"]=1,["durability"]=300};});
+        var war=new GameSession{SpecialRunKind=5,Evildom=new EvildomRun(0,DateTimeOffset.UtcNow)};
+        check(new uint[]{5440,5437,5439,5438}.All(id=>{war.DungeonId=id;return GameServer.EvildomIntermediate(war);}) &&
+            new uint[]{5416,5422,5436,100002670}.All(id=>{war.DungeonId=id;return !GameServer.EvildomIntermediate(war);}),
+            "Evildom elite sectors bypass ordinary cards, all final sectors keep rewards");
+        Seed(root=>root["accepted_quests"]=new JsonArray(8734));
+        s.AcceptedQuests=[8734u];s.Area=0;
+        await Invoke("MeetWeeklyDirectorAsync",memory,s,true);
+        check(!AwakeningDialogue.Ready(s.Selected!,8734),"weekly meeting stays pending outside inn");
+        s.Area=1;
+        await Invoke("MeetWeeklyDirectorAsync",memory,s,true);
+        check(AwakeningDialogue.Ready(store.FindCharacter(role.Id)!,8734) && Frames().Any(x=>x.Op==561),
+            "weekly meeting recorded at inn for an active commission");
+        memory.SetLength(0);
+        await Invoke("MeetWeeklyDirectorAsync",memory,s,true);
+        check(memory.Length==0,"weekly meeting is idempotent");
+        await Send(34,[34,0,..BitConverter.GetBytes((ushort)8734),255,255]);
+        check(Ack(34) && CharStore.GetCompletedQuests(store.FindCharacter(role.Id)!).Contains(8734u),
+            "weekly commission still requires a successful C34 hand-in");
+        foreach(int box in new[]{490710873,490710874,490710867})
+        {
+            Seed(root=>root["inventory"]=new JsonArray(new JsonArray(65,box,1)));
+            int startFruit=store.AdventureMaterials(account).Count(ForestFestival.Fruit);
+            await Send(160,[65,0,1,0,0,0]);
+            var wallet=store.AdventureMaterials(account);
+            check(wallet.Count(ForestFestival.Fruit)==startFruit+(box==490710867 ? 2 : 1) && Frames().Any(x=>x.Op==13 &&
+                x.Body.SequenceEqual(Packets.AradInventory(wallet))),"world tree account fruit and N13 after box "+box+" total="+wallet.Count(ForestFestival.Fruit));
+        }
+        var switches=game.Activities.Read();
+        game.Activities.Update(switches.Revision,true,[new(2520,"阿拉德探险记",true)]);
+        var pass=store.GetBattlePass(account);pass.Level=5;
+        var consumable=CharStore.BagRange(s.Selected!,15);
+        Seed(root=>{
+            var full=new JsonArray();
+            for(int slot=3;slot<=8;slot++) full.Add(new JsonArray(slot,490709073,1));
+            for(int slot=consumable.Start;slot<=consumable.End;slot++)
+                full.Add(new JsonArray(slot,slot==consumable.Start ? 15 : 490709073,1));
+            root["inventory"]=full;
+        });
+        s.Selected=store.SaveBattlePass(s.Selected!,pass)!;Refresh();
+        await Send(1768,[..new byte[13],1,0,5,0,0,0]);
+        check(Ack(1768) && store.GetBattlePass(account).Claimed[0]==16 &&
+            CharStore.GetInventory(store.FindCharacter(role.Id)!).Single(i=>i.ItemId==15).Count==2,
+            "partial bulk keeps blocked levels and grants the last stackable tier");
+        Seed(root=>root["inventory"]=new JsonArray(new JsonArray(consumable.Start,15,2)));
+        await Send(1768,[..new byte[13],1,0,5,0,0,0]);
+        var bulk=Frames();
+        check(Ack(1768) && bulk.FindIndex(f=>f.Op==1768)<bulk.FindIndex(f=>f.Op==13) &&
+            store.GetBattlePass(account).Claimed[0]==21 &&
+            CharStore.GetInventory(store.FindCharacter(role.Id)!).Single(i=>i.ItemId==15).Count==2,
+            "battle pass retry delivers other unlocked rows after ack, no duplicate");
+        await Send(1768,[..new byte[13],0,0,1,0,0,0]);
+        check(Frames().Any(f=>f.Op==1768 && f.Body.SequenceEqual(new byte[]{0,1,0})),
+            "duplicate single claim returns native rejection");
+        pass=store.GetBattlePass(account);pass.Level=86;pass.Premium=true;
+        s.Selected=store.SaveBattlePass(s.Selected!,pass)!;Refresh();
+        Seed(root=>root["inventory"]=new JsonArray(new JsonArray(65,490710305,1)));
+        await Send(1768,[..new byte[13],0,1,86,0,0,0]);
+        check(Ack(1768) && CharStore.GetInventory(store.FindCharacter(role.Id)!).Where(i=>i.ItemId==490710305).Sum(i=>i.Count)==2,
+            "claim premium +10 ticket while carrying the same ticket");
+        game.Activities.Update(game.Activities.Read().Revision,switches.MasterEnabled,switches.Events);
+        Seed(root=>root["inventory"]=new JsonArray());
+        async Task CheckSector()
+        {
+            var original=s;
+            var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer)
+                .GetField("_online",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(game)!;
+            var hub=(PartyHub)typeof(GameServer).GetField("_parties",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(game)!;
+            var id=hub.Join(0,account,(uint)role.Id).PartyId;
+            var run=new EvildomRun(2,DateTimeOffset.UtcNow);
+            s=new GameSession{Authed=true,Account=account,Selected=original.Selected,Roster=store.ListCharacters(account),Stream=memory,
+                Phase="Dungeon",Town=67,Area=2,BackpackInitSent=true,GamePort=cfg.GamePort,PartyId=id,
+                SpecialRunKind=5,SpecialRunMembers=1,SpecialRunPartyId=id,Evildom=run,DungeonId=5440,
+                MapId=SpecialDungeons.Find(5440)!.Boss,SettlementStarted=true,DungeonEnteredAt=DateTimeOffset.UtcNow};
+            online[role.Id]=s;
+            try
+            {
+                Seed(root=>{root["evildom_entry_id"]=run.StartedAt.UtcTicks;root["evildom_mode"]=2;});
+                run.Cleared.Add(5440);
+                s.KilledByMap[s.MapId]=Packets.BaseRoomMonsters(s.MapId).Select(m=>(uint)m.Item1).ToHashSet();
+                await Send(46,[]);
+                check(s.SettlementPublished && s.FreeCardClaimed && s.CardEquipment==0 &&
+                    Frames().Any(f=>f.Op==37) && !Frames().Any(f=>f.Op is 34 or 35),
+                    "elite C46 keeps EXP but opens neither ordinary result nor flip board");
+                await Invoke("MaybeAutomaticCardAsync",memory,s,DateTimeOffset.UtcNow.AddSeconds(3));
+                check(s.Phase=="Town" && s.DungeonId==0 && s.Evildom==run && run.Cleared.Contains(5440) &&
+                    Frames().Any(f=>f.Op==1659),"elite returns to lobby retaining the next sector selection");
+            }
+            finally
+            {
+                hub.Leave(id,account);
+                s=original;online[role.Id]=s;
+                Refresh();
+                Seed(root=>{root.Remove("evildom_entry_id");root.Remove("evildom_mode");});
+            }
+        }
+        await CheckSector();
         async Task CheckMiangEntry(int dungeon)
         {
             var original=s.Selected!;
@@ -193,6 +289,40 @@ internal static class ServiceRepairCases
                 await Send(132,[]);
                 check(admitted.Active(s) && !Frames().Any(f=>f.Op is 23 or 24 or 132),
                     "stale selector cancellation cannot leave an active Miang room");
+                if(dungeon==400000194)
+                {
+                    // The reported tier-one route starts at (0,1) and turns north in room 3.
+                    async Task<byte[]> Walk(byte x,byte y)
+                    {
+                        await Send(45,[x,y,..new byte[98]]);
+                        var map=Frames().Single(f=>f.Op==29).Body;
+                        check(Ack(45) && map[0]==x && map[1]==y && BitConverter.ToUInt32(map,14)==s.MapId,
+                            $"Miang room {x},{y} is reachable");
+                        await Send(37,new byte[8]);
+                        return map;
+                    }
+                    var second=await Walk(1,1);
+                    check(s.MapId==400000747 && second.Length==111 && second[18]==4 &&
+                        Enumerable.Range(0,4).All(i=>BitConverter.ToUInt32(second,21+22*i)==10000u+i &&
+                            BitConverter.ToUInt32(second,36+22*i)==100u),
+                        "Miang second room spawns four enemies at 10000..10003, first="+BitConverter.ToUInt32(second,21));
+                    await Send(45,[1,0,..new byte[98]]);
+                    check(!Frames().Any(f=>f.Op==29) && s.Room==3,"Miang gates require real kills");
+                    foreach(var (x,y) in new (byte,byte)[]{(1,0),(2,0),(2,1),(3,1)})
+                    {
+                        foreach(var monster in admitted.RoomMonsters[s.Room])
+                        {
+                            await Send(39,Kill(monster.Actor));
+                            check(Frames().Any(f=>f.Op==38) && s.KilledByMap[s.MapId].Contains(monster.Actor),
+                                $"Miang counts kill {monster.Actor} in room {s.Room}");
+                        }
+                        var next=await Walk(x,y);
+                        if(x==3)check(next[18]==1 && BitConverter.ToUInt32(next,21)==0 && next[32]==3,
+                            "Miang boss uses its fixed map placement");
+                    }
+                    await Send(39,Kill(admitted.RoomMonsters[s.Room].Single().Actor));
+                    check(admitted.Won(s) && admitted.Cleared,"Miang C39 on the final boss clears the instance");
+                }
                 await Send(42,[]);
                 check(Ack(42) && s.Phase=="Town" && s.MiangRun==null && Frames().Any(f=>f.Op==24),
                     $"explicit C42 can still leave paid Miang dungeon {dungeon}");
@@ -210,6 +340,7 @@ internal static class ServiceRepairCases
         }
         await CheckMiangEntry(400000199);
         await CheckMiangEntry(400000189);
+        await CheckMiangEntry(400000194);
         var contractDraws=FestivalRules.Goods.Concat(FestivalRules.Lucky.SelectMany(g=>g.Items))
             .Where(g=>PremiumContracts.Rules.ContainsKey(g.Item)).ToArray();
         check(contractDraws.Length==8 && contractDraws.All(g=>GameServer.BoxJarContract(g).Item!=g.Item),
@@ -218,7 +349,8 @@ internal static class ServiceRepairCases
         Seed(root=>{
             root["inventory"]=new JsonArray(new JsonArray(65,31,2),new JsonArray(66,44,1),
                 new JsonArray(67,2660409,1),new JsonArray(68,10000388,2),new JsonArray(69,10000388,1),
-                new JsonArray(70,30,2),new JsonArray(71,43,12),new JsonArray(72,2660703,3),new JsonArray(73,10000391,4));
+                new JsonArray(70,30,2),new JsonArray(71,43,12),new JsonArray(72,2660703,3),new JsonArray(73,10000391,4),
+                new JsonArray(74,10088649,3),new JsonArray(75,10088650,2),new JsonArray(76,10088651,1));
             root["sort_lock"]=new JsonObject{["68"]=10000388};
             root["inventory_locks"]=new JsonObject{["69"]=10000388};
         });
@@ -227,13 +359,14 @@ internal static class ServiceRepairCases
         Refresh();
         var converted=CharStore.GetInventory(s.Selected!).OrderBy(x=>x.Slot).ToArray();
         check(converted.SequenceEqual(new (int,long,long)[]{(65,10150916,2),(66,10150917,1),(67,10150918,1),
-            (68,10150919,6),(69,10000388,1),(70,10088649,2),(71,10088650,12),(72,10088651,3),(73,10150919,4)}) && CharStore.PlanJarContracts(s.Selected!)==null &&
+            (68,10150919,6),(69,10000388,1),(70,490700043,2),(71,490700040,12),(72,490700037,3),(73,10150919,4),
+            (74,490700043,3),(75,490700040,2),(76,490700037,1)}) && CharStore.PlanJarContracts(s.Selected!)==null &&
             JsonNode.Parse(s.Selected!.StateJson)!["sort_lock"]!["68"]!.GetValue<long>()==10150919,
             "legacy boosters preserve quantities, position pins and safety locks across reload");
         s.Selected=(CharRow)commit.Invoke(store,[s.Selected,preJar])!;
         Refresh();
         foreach(var (box,benefit,n) in new[]{(10150916,31,1),(10150917,44,1),(10150918,2660409,1),(10150919,10000391,3),
-            (10088649,30,1),(10088650,43,1),(10088651,2660703,1),(10150919,10000391,1)})
+            (490700043,30,1),(490700040,43,1),(490700037,2660703,1),(10150919,10000391,1)})
         {
             var drop=GameServer.BoxJarContract(new FestivalRules.Loot(n==3?10000388:benefit,1,5000));
             check(drop.Item==box && drop.Count==n && drop.Weight==5000 &&
@@ -448,6 +581,21 @@ internal static class ServiceRepairCases
             layoutFrames.FindIndex(x=>x.Class==0&&x.Op==13&&x.Body[0]==12&&BitConverter.ToUInt16(x.Body,1)==16)>resize,
             "paid account upgrade relayout precedes absolute slot count");
         check(store.AccountCargoCapacity(account)==16,"expand synthetic shared cargo to 16");
+        var preUpgrade=s.Selected!.StateJson;
+        await Send(306,[]);
+        check(Frames().Any(x=>x.Op==306 && x.Class==1 && x.Body.SequenceEqual(Packets.Fail(1))) &&
+            store.AccountCargoCapacity(account)==16 && store.FindCharacter(role.Id)!.StateJson==preUpgrade,
+            "missing 4000 cubes rejects without robot code, charge or resize");
+        check(Enumerable.Range(490710887,6).All(i=>AccountCargoPolicy.Allows(i,false)) &&
+            !AccountCargoPolicy.Allows(999999999,false),"trade-once spring rewards may enter cargo without permitting unknown IDs");
+        Seed(root=>root["inventory"]=new JsonArray(new JsonArray(65,490710858,1),new JsonArray(87,490710887,1)));
+        var depositedTicket=store.MoveAccountCargo(s.Selected!,true,87,14,1,490710887);
+        check(depositedTicket.Row!=null && depositedTicket.Slot==14,"spring +12 ticket deposits at slot 14");
+        Refresh();
+        check(store.MoveAccountCargo(s.Selected!,false,14,87,1,490710887).Row!=null,
+            "spring +12 ticket withdraws from account cargo");
+        Refresh();
+        Seed(root=>root["inventory"]=new JsonArray(new JsonArray(65,490710858,1)));
         await Send(705,[2,0,0]);
         check(Ack(705),"personal first pin before shared move");
         s.Selected=store.MoveAccountCargo(s.Selected!,true,65,0,1,490710858).Row;Refresh();
