@@ -11926,6 +11926,15 @@ public static partial class Packets
 		return false;
 	}
 
+    internal static byte[] DungeonPermission5(uint dungeonId)
+    {
+        var permission = new byte[7];
+        permission[0]=1; // one permission, U16
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(permission.AsSpan(2),dungeonId);
+        permission[6]=1;
+        return permission;
+    }
+
 	public static byte[] DungeonInfo(uint dungeonId, byte difficulty = 0)
 	{
 		List<byte> list = new List<byte>();

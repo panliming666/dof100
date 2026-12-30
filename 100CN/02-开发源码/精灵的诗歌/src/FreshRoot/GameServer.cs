@@ -2537,9 +2537,7 @@ public sealed partial class GameServer
 
     private async Task SendDungeonProfileAsync(Stream stream,GameSession s)
     {
-		var dungeonPermission = S100LogBytes.DungeonOp5.ToArray();
-		System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(dungeonPermission.AsSpan(2), s.DungeonId);
-		await SendAsync(stream, s, 0, 5, dungeonPermission, "dungeon-op5");
+		await SendAsync(stream, s, 0, 5, Packets.DungeonPermission5(s.DungeonId), "dungeon-op5");
 		await SendAsync(stream, s, 0, 105, new byte[1], "dungeon-105");
 		await SendAsync(stream, s, 0, 2, DungeonUserInfo637For(s), "dungeon-userinfo637");
 		await SendAsync(stream, s, 0, 13, Packets.ItemHead13(), "dungeon-item13-head");
@@ -5155,6 +5153,8 @@ public sealed partial class GameServer
                     await SendSpecialRunningAsync(stream,s);
                 s.RaidTitles?.Enter(s);
             }
+            if(s.MiangRun is {} loadingMiang && s.Phase=="DungeonSelect")
+                _log.Write($"DIAG miang-loaded37 char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} floor={loadingMiang.Compass.Floor}");
 			s.Phase = "Dungeon";
             if (s.PendingRoom is { } loaded && loaded.Map == s.MapId && CurrentPlayer(s))
                 s.LoadedRooms[(loaded.X, loaded.Y)] = loaded.Map;

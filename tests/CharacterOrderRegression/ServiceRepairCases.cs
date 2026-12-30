@@ -103,6 +103,83 @@ internal static class ServiceRepairCases
         async Task Invoke(string method,params object[] arguments)=>await (Task)typeof(GameServer).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(game,arguments)!;
         void Sql(string sql){using var db=new MySqlConnection(MySqlNativeStorage.Connection(cfg));db.Open();using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
         Seed(root=>{root["tutorial_finished"]=true;root["gold"]=10000;root["cera"]=10000;root["expert_job"]=new JsonObject{["id"]=3,["level"]=1,["exp"]=0,["machine_level"]=1,["durability"]=300};});
+        async Task CheckMiangEntry()
+        {
+            var original=s.Selected!;
+            var originalSession=s;
+            var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer)
+                .GetField("_online",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(game)!;
+            var events=game.Activities.Read();
+            game.Activities.Update(events.Revision,true,[events.Events.Single(e=>e.Id==2535) with{Enabled=true}]);
+            s=new GameSession{Authed=true,Account=account,Selected=original,Roster=store.ListCharacters(account),Stream=memory,
+                Phase="Town",Town=126,Area=2,X=450,Y=235,BackpackInitSent=true,GamePort=cfg.GamePort};
+            online[role.Id]=s;
+            try
+            {
+                var catalog=MiangCatalog.Current;
+                var ticket=catalog.CompassesByItemId.Values.First(c=>c.DungeonId==400000199 && !c.Party && !c.Damaged);
+                var raw=catalog.CreateCompassRaw(ticket.ItemId,new Random(22));
+                var reserve=catalog.CreateCompassRaw(ticket.ItemId,new Random(45));
+                Seed(root=>{
+                    root["fatigue"]=100;
+                    root["miang_compasses"]=JsonSerializer.SerializeToNode(new[]{new JadeItem(4,ticket.ItemId,raw),new JadeItem(6,ticket.ItemId,reserve)});
+                });
+                byte[] Action1782(byte action,int slot)
+                {
+                    var frame=new byte[18];frame[13]=action;
+                    BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(14),slot);
+                    return frame;
+                }
+                var initial=s.Selected!;
+                await Send(1782,Action1782(2,4));
+                check(Frames().Single(f=>f.Op==1782).Body[1]!=0 && store.FindCharacter(role.Id)!.StateJson==initial.StateJson,
+                    "Miang C1782 cannot enter without selecting a real ticket");
+                await Send(1782,Action1782(0,4));
+                var preview=Frames();
+                var state=preview.Single(f=>f.Op==1926).Body;
+                check(preview.TakeLast(3).Select(f=>f.Op).SequenceEqual(new ushort[]{1927,1926,1782}) &&
+                    preview.Single(f=>f.Op==1927).Body is {Length:160} selection && BitConverter.ToUInt16(selection,1)==4 &&
+                    state.Length==24 && state[8]==raw[137] && state[9]==raw[136] && state[10]==1 &&
+                    store.FindCharacter(role.Id)!.StateJson==initial.StateJson,"Miang preview publishes native population and never consumes");
+                await Send(1782,Action1782(2,4));
+                var entry=Frames();
+                var entryOps=entry.SkipWhile(f=>f.Op!=27).Select(f=>f.Op).ToArray();
+                check(entryOps.SequenceEqual(new ushort[]{27,14,1926,5,2,2,28,29,36,120,14,13,1782,1330}),
+                    "Miang one-player entry sequence without premature selector reset or sample party: "+string.Join(",",entryOps));
+                byte[] Frame(ushort op)=>entry.Single(f=>f.Op==op).Body;
+                var permission=Frame(5);
+                var start=Frame(29);
+                var compassDelta=entry.First(f=>f.Op==14).Body;
+                check(permission.Length==7 && permission[6]==1 && BitConverter.ToUInt32(permission,2)==400000199 &&
+                    BitConverter.ToUInt32(Frame(28),0)==400000199 && BitConverter.ToUInt32(start,14)==s.MapId &&
+                    start[13]==1 && Frame(1926).SequenceEqual(state) && Frame(1782) is {Length:16} ack &&
+                    ack[0]==1 && ack[1]==0 && ack[5]==2 && BitConverter.ToUInt32(ack,6)==4,
+                    "Miang N5 authorizes actual N28 dungeon, N29 starts its first map and C1782 identifies slot 4");
+                var charged=store.FindCharacter(role.Id)!;
+                check(compassDelta[0]==48 && BitConverter.ToUInt16(compassDelta,3)==4 &&
+                    BitConverter.ToUInt32(compassDelta,5)==uint.MaxValue && JadeInventory.ReadCompasses(charged).Single().Slot==6 &&
+                    s.Phase=="DungeonSelect" && s.MiangRun!=null && !s.MiangRun.Active(s),
+                    "only committed ticket is removed, combat waits for C37");
+                await Send(1782,Action1782(0,6));
+                await Send(1782,Action1782(2,4));
+                check(store.FindCharacter(role.Id)!.StateJson==charged.StateJson && !Frames().Any(f=>f.Op==29),
+                    "retries while loading cannot debit another compass or fatigue");
+                await Send(37,[]);
+                check(Ack(37) && Frames().Any(f=>f.Op==30) && s.MiangRun!.Active(s),
+                    "Miang C37 confirms admission and activates first room");
+                check(catalog.CompassesByItemId.Values.All(c=>BitConverter.ToUInt32(Packets.DungeonPermission5((uint)c.DungeonId),2)==c.DungeonId)
+                    && Packets.DungeonPermission5(7115).SequenceEqual(S100LogBytes.DungeonOp5),
+                    "permission projection covers all compass tiers and retains normal 7115 bytes");
+            }
+            finally
+            {
+                game.Activities.Update(game.Activities.Read().Revision,events.MasterEnabled,events.Events);
+                s=originalSession;online[role.Id]=s;
+                s.Selected=(CharRow)commit.Invoke(store,[store.FindCharacter(role.Id)!,original.StateJson])!;
+                Refresh();
+            }
+        }
+        await CheckMiangEntry();
         var contractDraws=FestivalRules.Goods.Concat(FestivalRules.Lucky.SelectMany(g=>g.Items))
             .Where(g=>PremiumContracts.Rules.ContainsKey(g.Item)).ToArray();
         check(contractDraws.Length==8 && contractDraws.All(g=>GameServer.BoxJarContract(g).Item!=g.Item),
