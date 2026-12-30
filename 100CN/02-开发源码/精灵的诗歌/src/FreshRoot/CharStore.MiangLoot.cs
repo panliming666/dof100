@@ -45,7 +45,7 @@ public sealed partial class CharStore
                 ? (row,old) : (null,-1);
         var bag=jade?JadeInventory.Read(row):JadeInventory.ReadCompasses(row);
         if(bag.Select(p=>p.Slot).Distinct().Count()!=bag.Count)return (null,-1);
-        int slot=jade?JadeInventory.FreeSlot(bag):JadeInventory.FreeCompassSlot(bag);
+        int slot=jade?JadeInventory.FreeSlot(bag,drop.Item):JadeInventory.FreeCompassSlot(bag);
         if(slot<0)return (null,-1);
         receipts[key]=new JsonObject{["item"]=drop.Item,["slot"]=slot};
         string next=jade?JadeInventory.Add(root.ToJsonString(),slot,drop.Item,raw)

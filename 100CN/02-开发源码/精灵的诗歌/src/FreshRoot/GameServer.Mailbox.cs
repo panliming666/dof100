@@ -159,7 +159,7 @@ public sealed partial class GameServer
         {
             long id=group.Key;
             string? where=AdventureRules.Currency(id)!=TeamCurrency.None ? "冒险团共用材料" :
-                JadeInventory.IsJade(id) ? "辟邪玉栏" : JadeInventory.IsCompass(id) ? "司南栏" :
+                JadeInventory.IsJade(id) ? JadeInventory.BagName(id) : JadeInventory.IsCompass(id) ? "司南栏" :
                 CharStore.IsRune(id) ? "符文栏" : CharStore.IsTalisman(id) ? "护石栏" :
                 MedalDaphne.Dedicated(id) ? "勋章栏" : null;
             if(where!=null)lines.Add($"{PassGrantName(id)} ×{group.Sum(r=>r.Count)} 已存入{where}");

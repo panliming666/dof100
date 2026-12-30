@@ -49,7 +49,7 @@ public sealed partial class CharStore
             foreach(var reward in jades)
                 for(long n=0;n<reward.Count;n++)
                 {
-                    int slot=JadeInventory.FreeSlot(list47);
+                    int slot=JadeInventory.FreeSlot(list47,reward.Item);
                     if(slot<0)return null;
                     var raw=JadeInventory.Create(reward.Item,1);
                     BitConverter.GetBytes((ushort)slot).CopyTo(raw,0);

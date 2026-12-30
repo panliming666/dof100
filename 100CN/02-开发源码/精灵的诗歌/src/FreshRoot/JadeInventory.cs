@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 
 namespace FreshRoot;
 
-// Miang Odd (辟邪玉 & 玉荣): native list47, bag 0..199, worn 200 (辟邪玉) & 201..208 (玉荣 x8), raw153.
+// Miang Odd (辟邪玉 & 玉荣): native list47, bag 0..99 (辟邪玉) & 100..199 (玉荣), worn 200 (辟邪玉) & 201..208 (玉荣 x8), raw153.
 // Miang Compass (司南): native list48, bag 0..99, raw153.
 public sealed record JadeItem(int Slot, long ItemId, byte[] Raw);
 
@@ -62,11 +62,20 @@ public static class JadeInventory
         return node.ToJsonString();
     }
 
-    public static int FreeSlot(CharRow row) => FreeSlot(Read(row));
-    public static int FreeSlot(List<JadeItem> items)
+    // List 47 is two separate bags. Free space in the other half is never
+    // available for new loot, even when the player has no equipped jades.
+    internal static string BagName(long id) =>
+        MiangCatalog.Current.FindOdd(id)?.Real == false ? "玉荣栏" : "辟邪玉栏";
+
+    internal static bool FitsBag(long id, int slot) =>
+        slot is >=0 and <200 && MiangCatalog.Current.FindOdd(id) is {} odd && odd.Real == (slot < 100);
+
+    public static int FreeSlot(CharRow row, long id) => FreeSlot(Read(row),id);
+    public static int FreeSlot(List<JadeItem> items, long id)
     {
+        if (MiangCatalog.Current.FindOdd(id) is not {} odd) return -1;
         var used = items.Select(i => i.Slot).ToHashSet();
-        return Enumerable.Range(0, 200).FirstOrDefault(i => !used.Contains(i), -1);
+        return Enumerable.Range(odd.Real ? 0 : 100, 100).FirstOrDefault(i => !used.Contains(i), -1);
     }
 
     public static int FreeCompassSlot(CharRow row) => FreeCompassSlot(ReadCompasses(row));
@@ -79,7 +88,7 @@ public static class JadeInventory
     public static string Add(string state, int slot, long id, byte[] raw)
     {
         var items = ReadState(state);
-        if (slot < 0 || slot >= 200 || items.Any(i => i.Slot == slot))
+        if (!FitsBag(id,slot) || items.Any(i => i.Slot == slot))
             throw new InvalidDataException("Jade bag slot unavailable");
         var copy = (byte[])Validate(id, raw).Clone();
         BitConverter.GetBytes((ushort)slot).CopyTo(copy, 0);
@@ -172,11 +181,49 @@ public static class JadeInventory
 
 public sealed partial class CharStore
 {
+    // Run before the first inventory snapshot. Swap misplaced pairs first so
+    // even a completely full bag can be repaired. Never discard legacy excess:
+    // if a half already has 100 valid entries, retry the rest on next selection.
+    internal CharRow? NormalizeJadeSlots(CharRow row)
+    {
+        if (!row.StateJson.Contains("\"jade_inventory\"",StringComparison.Ordinal)) return null;
+        var items=JadeInventory.Read(row);
+        if (items.Any(i=>i.Slot is <0 or >208 || !ValidJadeItem(i)) ||
+            items.Select(i=>i.Slot).Distinct().Count()!=items.Count) return null;
+
+        var wrong=items.Where(i=>i.Slot<200 && !JadeInventory.FitsBag(i.ItemId,i.Slot))
+            .OrderBy(i=>i.Slot).ToArray();
+        if (wrong.Length==0) return null;
+        var virtuals=wrong.Where(i=>i.Slot<100).ToArray();
+        var reals=wrong.Where(i=>i.Slot>=100).ToArray();
+        int pairs=Math.Min(virtuals.Length,reals.Length);
+        bool changed=false;
+        void Move(JadeItem item,int target)
+        {
+            var raw=(byte[])item.Raw.Clone();
+            BinaryPrimitives.WriteUInt16LittleEndian(raw,checked((ushort)target));
+            items[items.IndexOf(item)]=item with { Slot=target, Raw=raw };
+            changed=true;
+        }
+        for (int i=0;i<pairs;i++)
+        {
+            Move(virtuals[i],reals[i].Slot);
+            Move(reals[i],virtuals[i].Slot);
+        }
+        foreach (var item in virtuals.Skip(pairs).Concat(reals.Skip(pairs)))
+        {
+            int dst=JadeInventory.FreeSlot(items,item.ItemId);
+            if (dst<0) break;
+            Move(item,dst);
+        }
+        return changed ? CommitCharacterState(row,JadeInventory.WriteState(row.StateJson,items)) : null;
+    }
+
     public CharRow? AddJadeItem(string account, int id, long item, byte[] raw)
     {
         var row = FindCharacter(id);
         if (row == null || row.AccountId != account) return null;
-        int slot = JadeInventory.FreeSlot(row);
+        int slot = JadeInventory.FreeSlot(row,item);
         if (slot < 0) return null;
         return MutateState(account, id, state => JadeInventory.Add(state, slot, item, raw));
     }
@@ -215,7 +262,7 @@ public sealed partial class CharStore
             }
             else
             {
-                dst = JadeInventory.FreeSlot(items);
+                dst = JadeInventory.FreeSlot(items,src.ItemId);
                 if (dst < 0) return (null, 0, 0);
             }
         }
@@ -226,12 +273,13 @@ public sealed partial class CharStore
             if (!MiangCatalog.Current.CompleteOdd(src.Raw)) return (null,0,0);
             if (!JadeInventory.CanWearOdd(odd, dst)) return (null, 0, 0);
         }
-        else if (dst < 0 || dst >= 200) return (null, 0, 0);
+        else if (!JadeInventory.FitsBag(src.ItemId,dst)) return (null, 0, 0);
 
         var existing = items.FirstOrDefault(i => i.Slot == dst);
         if (existing != null)
         {
             if(!ValidJadeItem(existing))return (null,0,0);
+            if (source < 200 && !JadeInventory.FitsBag(existing.ItemId,source)) return (null,0,0);
             // Validate swap compatibility when moving into worn slot
             if (source >= 200)
             {

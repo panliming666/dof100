@@ -80,9 +80,9 @@ public sealed partial class GameServer {
     if(saved.Row==null){
      await SendAsync(stream,s,1,43,Packets.Fail(22),"miang-pick-deferred43");
      bool compassDrop=JadeInventory.IsCompass(drop.Item);
-     bool full=compassDrop ? JadeInventory.FreeCompassSlot(s.Selected)<0 : JadeInventory.FreeSlot(s.Selected)<0;
+     bool full=compassDrop ? JadeInventory.FreeCompassSlot(s.Selected)<0 : JadeInventory.FreeSlot(s.Selected,drop.Item)<0;
      await ActivityFeedbackAsync(stream,s,full
-        ? (compassDrop ? "未央幻境 · 司南栏已满，请腾出一格后再拾取。" : "未央幻境 · 辟邪玉和玉荣栏已满，请腾出一格后再拾取。")
+        ? (compassDrop ? "未央幻境 · 司南栏已满，请腾出一格后再拾取。" : $"未央幻境 · {JadeInventory.BagName(drop.Item)}已满，请腾出一格后再拾取。")
         : "未央幻境 · 物品尚未入账，请在当前房间重新拾取。");
      return true;
     }
@@ -99,7 +99,7 @@ public sealed partial class GameServer {
     }
    }else if(JadeInventory.IsJade(drop.Item)){
     var raw=drop.Raw??JadeInventory.Create(drop.Item,s.MiangRun?.Compass.Floor??1);
-    int jslot=JadeInventory.FreeSlot(s.Selected);if(jslot<0){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-full43");return true;}
+    int jslot=JadeInventory.FreeSlot(s.Selected,drop.Item);if(jslot<0){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-full43");return true;}
     var jrow=_store.AddJadeItem(s.Account!,s.Selected.Id,drop.Item,raw);if(jrow==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-fail43");return true;}
     ApplyTicketRow(s,jrow);drop=drop with{Picked=true,Slot=jslot};await SendJadesAsync(stream,s);
    }else if(JadeInventory.IsCompass(drop.Item)){

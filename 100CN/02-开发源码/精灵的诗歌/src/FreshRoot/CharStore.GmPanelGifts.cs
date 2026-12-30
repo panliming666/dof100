@@ -137,7 +137,7 @@ public sealed partial class CharStore
         foreach(var g in gifts)
         {
             bool ticket=JadeInventory.IsCompass(g.Id);
-            int slot=ticket?JadeInventory.FreeCompassSlot(next):JadeInventory.FreeSlot(next);
+            int slot=ticket?JadeInventory.FreeCompassSlot(next):JadeInventory.FreeSlot(next,g.Id);
             if(slot<0)throw new InvalidDataException("专用栏已满，整批未发。");
             next=next with{StateJson=ticket?JadeInventory.AddCompass(next.StateJson,slot,g.Id,g.Raw!):JadeInventory.Add(next.StateJson,slot,g.Id,g.Raw!)};
         }

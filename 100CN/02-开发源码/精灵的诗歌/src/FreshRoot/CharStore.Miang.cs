@@ -346,7 +346,7 @@ public sealed partial class CharStore
         BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(136), (ushort)Math.Min(power, 65535));
 
         jades.RemoveAll(i => i.Slot == slotA || i.Slot == slotB);
-        int outSlot = JadeInventory.FreeSlot(jades);
+        int outSlot = JadeInventory.FreeSlot(jades,chosenTpl.ItemId);
         if (outSlot < 0) return new(null, 4, -1, 0);
         BitConverter.GetBytes((ushort)outSlot).CopyTo(raw, 0);
         jades.Add(new(outSlot, chosenTpl.ItemId, raw));

@@ -291,6 +291,25 @@ internal static class ServiceRepairCases
                     "stale selector cancellation cannot leave an active Miang room");
                 if(dungeon==400000194)
                 {
+                    foreach(var (real,expectedSlot) in new[]{(false,100),(true,0),(false,101)})
+                    {
+                        var gem=catalog.Data.OddDefinitions.Values.First(o=>o.Real==real);
+                        var payload=catalog.CreateOddRaw(gem.ItemId,1,new Random(107));
+                        uint key=admitted.NextDropKey++;
+                        admitted.DropRoom[key]=s.Room;
+                        s.GroundDrops[key]=new DungeonGroundDrop(key,admitted.NextDropScene++,gem.ItemId,1,s.MapId,Raw:payload);
+                        await Send(43,BitConverter.GetBytes(key));
+                        var saved=store.FindCharacter(role.Id)!;
+                        var inventory=JadeInventory.Read(saved);
+                        check(Ack(43) && s.GroundDrops[key].Slot==expectedSlot &&
+                            inventory.Any(i=>i.Slot==expectedSlot && i.ItemId==gem.ItemId &&
+                                BitConverter.ToUInt16(i.Raw)==expectedSlot && i.Raw.Skip(2).SequenceEqual(payload.Skip(2))) &&
+                            Frames().Any(f=>f.Op==13 && f.Body.SequenceEqual(JadeInventory.Bag(saved))),
+                            $"Miang C43 real={real} expected slot {expectedSlot}, got {s.GroundDrops[key].Slot}");
+                        await Send(43,BitConverter.GetBytes(key));
+                        check(JadeInventory.Read(store.FindCharacter(role.Id)!).Count==inventory.Count,
+                            "retry of the same Miang pickup cannot duplicate jade");
+                    }
                     // The reported tier-one route starts at (0,1) and turns north in room 3.
                     async Task<byte[]> Walk(byte x,byte y)
                     {
@@ -338,6 +357,49 @@ internal static class ServiceRepairCases
                 Refresh();
             }
         }
+        void CheckLegacyJades()
+        {
+            var catalog=MiangCatalog.Current;
+            int real=catalog.Data.OddDefinitions.Values.First(o=>o.Real).ItemId;
+            int virtualId=catalog.Data.OddDefinitions.Values.First(o=>!o.Real &&
+                catalog.CompleteOdd(catalog.CreateOddRaw(o.ItemId,1,new Random(57)))).ItemId;
+            JadeItem Old(int slot,int id)
+            {
+                var raw=catalog.CreateOddRaw(id,1,new Random(57));
+                BitConverter.GetBytes((ushort)slot).CopyTo(raw,0);
+                return new(slot,id,raw);
+            }
+            var legacy=new[]{Old(0,virtualId),Old(1,virtualId),Old(3,real),Old(103,real),Old(200,real)};
+            Seed(root=>root["jade_inventory"]=JsonSerializer.SerializeToNode(legacy));
+            var old=s.Selected!;
+            check(store.NormalizeJadeSlots(old)!=null,"legacy jades can migrate on selection");
+            Refresh();
+            var migrated=JadeInventory.Read(s.Selected!);
+            check(migrated.Count==legacy.Length && migrated.Zip(legacy).All(pair=>
+                pair.First.ItemId==pair.Second.ItemId && pair.First.Raw.Skip(2).SequenceEqual(pair.Second.Raw.Skip(2)) &&
+                BitConverter.ToUInt16(pair.First.Raw)==pair.First.Slot &&
+                (pair.Second.Slot is 3 or 200 ? pair.First.Slot==pair.Second.Slot :
+                    JadeInventory.FitsBag(pair.First.ItemId,pair.First.Slot))) &&
+                store.NormalizeJadeSlots(s.Selected!)==null,"legacy migration preserves affixes, seals, equipped and correct slots and is idempotent");
+            check(store.MoveOddItem(s.Selected!,100,4).Row==null && store.MoveOddItem(s.Selected!,3,100).Row==null,
+                "reject cross-tab moves and swaps");
+            var worn=store.MoveOddItem(s.Selected!,100,ushort.MaxValue);
+            check(worn.Row!=null && worn.DstSlot is >=201 and <=208 &&
+                store.MoveOddItem(worn.Row,worn.DstSlot,ushort.MaxValue) is {Row:not null,DstSlot:100},
+                "automatic unequip returns jade to its own tab");
+            var full=Enumerable.Range(100,100).Select(i=>Old(i,virtualId)).ToList();
+            full.Add(Old(7,virtualId));
+            Seed(root=>root["jade_inventory"]=JsonSerializer.SerializeToNode(full));
+            check(JadeInventory.FreeSlot(s.Selected!,virtualId)==-1 && JadeInventory.FreeSlot(s.Selected!,real)==0 &&
+                store.NormalizeJadeSlots(s.Selected!)==null && JadeInventory.Read(store.FindCharacter(role.Id)!).Count==101,
+                "full virtual tab protects legacy overflow without allocating new cross-tab slots");
+            full.RemoveAt(99);
+            Seed(root=>root["jade_inventory"]=JsonSerializer.SerializeToNode(full));
+            check(store.NormalizeJadeSlots(s.Selected!) is {} fixedRow && JadeInventory.Read(fixedRow).All(i=>i.Slot is >=100 and <200),
+                "legacy overflow moves when space is available");
+            Seed(root=>root.Remove("jade_inventory"));
+        }
+        CheckLegacyJades();
         await CheckMiangEntry(400000199);
         await CheckMiangEntry(400000189);
         await CheckMiangEntry(400000194);

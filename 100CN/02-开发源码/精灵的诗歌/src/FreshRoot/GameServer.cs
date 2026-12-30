@@ -783,6 +783,7 @@ public sealed partial class GameServer
             ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
             if(_store.RepairMythLight(s.Selected) is {} normalized)ApplyTicketRow(s,normalized);
             if(_store.NormalizeJarContracts(s.Selected) is {} boxed)ApplyTicketRow(s,boxed);
+            if(_store.NormalizeJadeSlots(s.Selected) is {} jades)ApplyTicketRow(s,jades);
         }
         await RefreshDailyFatigueAsync(stream,s);
 		// Client clears EventMgr+0x38 (0x0325B78B -> 0x033B3C30) on channel switch and skips op8,

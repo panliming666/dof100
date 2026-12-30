@@ -52,8 +52,8 @@ public sealed partial class CharStore
                 if (count != 1) return null;
                 bool jade = JadeInventory.IsJade(item);
                 var pending = row with { StateJson = state };
-                int slot = jade ? JadeInventory.FreeSlot(pending) : JadeInventory.FreeCompassSlot(pending);
-                if (slot<0) { issue=(item,0,jade ? "辟邪玉栏已满" : "司南栏已满"); return null; }
+                int slot = jade ? JadeInventory.FreeSlot(pending,item) : JadeInventory.FreeCompassSlot(pending);
+                if (slot<0) { issue=(item,0,jade ? JadeInventory.BagName(item)+"已满" : "司南栏已满"); return null; }
                 try
                 {
                     state = jade ? JadeInventory.Add(state,slot,item,raw ?? JadeInventory.Create(item,15))
