@@ -14,11 +14,13 @@ internal sealed record RaidOptions(byte Single,byte Hard,byte SubMode,byte Filte
         var path=(channel,raid,data[0],data[1],data[2]) switch {
             (67,6,0,0,0)=>RaidPath.SiroccoNormal,
             (67,6,0,1,0)=>RaidPath.SiroccoHard,
-            (67,6,1,0,0)=>RaidPath.SiroccoGuide,
-            (68,6,1,0,0)=>RaidPath.SiroccoSquad,
+            // The guide UI switches to the single-player channel before sending C656.
+            // Option2 distinguishes guide from squad on that shared channel.
+            (67 or 68,6,1,0,0)=>RaidPath.SiroccoGuide,
+            (68,6,1,0,3)=>RaidPath.SiroccoSquad,
             (76,7,0,0,0)=>RaidPath.OzmaNormal,
-            (76,7,1,0,0)=>RaidPath.OzmaGuide,
-            (78,7,1,0,0)=>RaidPath.OzmaSquad,
+            (76 or 78,7,1,0,0)=>RaidPath.OzmaGuide,
+            (78,7,1,0,3)=>RaidPath.OzmaSquad,
             (50,3,0,0,0)=>RaidPath.PreyRaid,
             (50,3,1,0,0)=>RaidPath.PreyGuide,
             (45,2,0,0,0)=>RaidPath.FiendWarRaid,

@@ -117,6 +117,7 @@ public static class AntonPackets
         if (!found) return w.ToArray();
         if (part is 0 or 2) Object(w, raid, leader);
         if (part is 1 or 2) Members(w, raid, members);
+        if (part == 1 && raid.PrivateLobby) w.Add(0); // no attached party data
         return w.ToArray();
     }
 

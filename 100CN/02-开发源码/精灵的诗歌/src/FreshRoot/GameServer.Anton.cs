@@ -158,6 +158,39 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 1, op, Packets.Fail((byte)code), $"anton-reject{op}");
     }
 
+    private async Task SendPrivateRaidAreaAsync(Stream stream, GameSession s, AntonRaid raid, bool leaving)
+    {
+        s.Town = leaving ? (uint)raid.ReturnTown : raid.RaidType == 6 ? 83u : 98u;
+        s.Area = leaving ? (uint)raid.ReturnArea : 2u;
+        s.X = leaving ? raid.ReturnX : 560;
+        s.Y = leaving ? raid.ReturnY : raid.RaidType == 6 ? 243 : 376;
+        s.Dir = leaving ? raid.ReturnDir : (byte)0;
+        uint id = (uint)s.Selected.Id;
+        await SendAsync(stream,s,0,23,Packets.UserArea(id,s.Town,s.Area,s.X,s.Y,s.Dir),"raid-area23");
+        await SendAsync(stream,s,0,24,Packets.AreaUsersSelf(s.Town,s.Area,id,s.X,s.Y,s.Dir),"raid-area24");
+        await SendRaidCountsAsync(stream,s);
+    }
+
+    private Task SendRaidCountsAsync(Stream stream,GameSession s) =>
+        SendAsync(stream,s,0,1434,BuildRaidClearCounts1434(CharStore.GetDungeonCounts(s.Selected,DateTimeOffset.UtcNow)),"raid-counts1434");
+
+    private async Task SendPrivateRaidQueryAsync(Stream stream,GameSession s)
+    {
+        long ticket=s.Anton.Options.Ticket;
+        var count=RaidAdmission.CountFor(s.Selected,RaidAdmission.KindOf(ticket),ticket);
+        var cost=new List<byte>();
+        Wire.PutU32(cost,1);
+        Wire.PutU16(cost,(ushort)s.Selected.Id);
+        cost.Add(count>0 ? (byte)1 : (byte)0);
+        Wire.PutU16(cost,(ushort)Math.Clamp(count,0,short.MaxValue));
+        await SendAsync(stream,s,0,585,cost.ToArray(),"raid-entry-costs585");
+        await SendRaidCountsAsync(stream,s);
+        await SendSongCountsAsync(stream,s);
+        bool bound=s.Anton.State==AntonState.Fighting && s.Anton.Options.Path is RaidPath.SiroccoGuide or RaidPath.OzmaGuide;
+        await SendAsync(stream,s,0,1615,bound ? GuideBinding(s) : new byte[2],"raid-binding1615");
+        await SendAsync(stream,s,1,650,Packets.Ack(),"raid-ack650");
+    }
+
     private async Task HandleAntonOpAsync(Stream stream, GameSession s, ushort op, byte[] body)
     {
         if (s.Selected == null || s.Account == null) return;
@@ -173,6 +206,12 @@ public sealed partial class GameServer
             switch (op)
             {
                 case 650: // RAID_ENTRY_COST_INFO: 1B stage<=1
+                    if (s.Anton?.PrivateLobby == true)
+                    {
+                        if (body.Length != 1 || body[0] > 1) throw new InvalidDataException("Raid entry cost stage");
+                        await SendPrivateRaidQueryAsync(stream,s);
+                        break;
+                    }
                     if (body.Length < 1 || body[0] > 1) throw new InvalidDataException("Anton entry cost stage");
                     AntonRequire(s);
                     await SendAsync(stream, s, 1, 650, Packets.Ack(), "anton-ack650");
@@ -255,23 +294,36 @@ public sealed partial class GameServer
                         if(options?.Single==1 && s.PartyId!=0 && _parties.Members(s.PartyId).Count>1)
                             throw new InvalidOperationException("Single raid requires an individual roster");
                         if (string.IsNullOrWhiteSpace(title)) title = DefaultRaidTitle(s);
+                        var channel = ChannelOp1For(s);
+                        bool singleLobby = options?.Single == 1 && raidType is 6 or 7;
+                        // Private raid keys encode N1 field 7 as group and field 8 as channel.
+                        uint prefix = singleLobby ? ((uint)channel[7] << 24) | ((uint)channel[9] << 16)
+                            : ((uint)channel[9] << 24) | ((uint)channel[7] << 16);
                         var raid = s.Anton ?? new AntonRaid
                         {
-                            Id = ((uint)ChannelOp1For(s)[9] << 24) | ((uint)ChannelOp1For(s)[7] << 16) | ((uint)s.Selected.Id & 0xFFFFu),
+                            Id = prefix | ((uint)s.Selected.Id & 0xFFFFu),
                             RaidType = raidType, Options = options,
                             CharacterId = s.Selected.Id,
                             Title = title,
                             ReturnTown = (int)s.Town,
                             ReturnArea = (int)s.Area,
                             ReturnX = s.X,
-                            ReturnY = s.Y,
+                            ReturnY = s.Y, ReturnDir = s.Dir,
                         };
                         s.Anton = raid;
                         s.RaidWaiting=false;
                         s.AntonVisitToken = Guid.Empty;
-                        _log.Write($"DIAG raid-create char={s.Selected.Id} port={s.GamePort} raidType={raidType} raid={raid.Id} mode={options?.Path} channel={LoginChannelType(s)}");
+                        _log.Write($"DIAG raid-create char={s.Selected.Id} port={s.GamePort} raidType={raidType} raid={raid.Id} mode={options?.Path} channel={LoginChannelType(s)} options={options?.Single}/{options?.Hard}/{options?.SubMode}/{options?.Filter}");
                         var ack = new List<byte>();
                         Wire.PutU32(ack, raid.Id);
+                        if (raid.PrivateLobby)
+                        {
+                            // The private roster must exist before the UI opens. C650 requests the costs later.
+                            await SendAsync(stream,s,0,578,AntonPackets.Modify(raid,s.Selected,0),"raid-private578");
+                            await SendAsync(stream,s,1,656,Packets.Ack(ack.ToArray()),"raid-private656");
+                            await SendPrivateRaidAreaAsync(stream,s,raid,leaving:false);
+                            break;
+                        }
                         // ACK656 opens the raid UI immediately. Populate its directory and roster first.
                         foreach (var peer in _online.Values.Where(o => o.GamePort == s.GamePort && o.Stream != null))
                             await SendToSessionAsync(peer, 0, 577, AntonPackets.Directory(ChannelRaidsFor(peer)), "raid-list577");
@@ -284,9 +336,16 @@ public sealed partial class GameServer
                         throw new InvalidOperationException("Cannot leave another raid member");
                     if (s.Phase != "Town") throw new InvalidOperationException("Leave raid from waiting town");
                     {
+                        var previous = s.Anton;
                         await LeaveRecruitingRaidAsync(s);
                         // 02A4C4EC，主动退出带 0。非零会切到另一条提示分支。
                         await SendAsync(stream, s, 1, 657, Packets.Ack(0), "anton-ack657");
+                        if (previous?.PrivateLobby == true)
+                        {
+                            await SendAsync(stream,s,0,578,AntonPackets.ModifyRemove(previous.Id),"raid-removed578");
+                            await SendAsync(stream,s,0,574,[0,255],"raid-cleared574");
+                            await SendPrivateRaidAreaAsync(stream,s,previous,leaving:true);
+                        }
                     }
                     break;
                 case 658: // START_RAID: empty

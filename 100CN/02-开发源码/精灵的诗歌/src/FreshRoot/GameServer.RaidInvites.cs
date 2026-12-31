@@ -43,9 +43,10 @@ public sealed partial class GameServer {
    foreach(var member in affected){
     member.Anton=null;member.RaidWaiting=false;member.AntonVisitToken=Guid.Empty;
     var old=member.PartyId;if(old!=0){var remaining=_parties.Leave(old,member.Account);member.PartyId=0;await SendToSessionAsync(member,0,9,NativePartyRemoval(member,old),"raid-left-squad9");foreach(var entry in remaining)if(_online.TryGetValue((int)entry.Item2,out var other))await SendToSessionAsync(other,0,9,NativePartyInfo(other),"raid-remaining-squad9");}
-    await SendToSessionAsync(member,0,578,AntonPackets.ModifyRemove(raid.Id),"raid-removed578");
+    if(!raid.PrivateLobby)await SendToSessionAsync(member,0,578,AntonPackets.ModifyRemove(raid.Id),"raid-removed578");
    }
    foreach(var key in _raidInvites.Where(x=>x.Value.Raid==raid).Select(x=>x.Key).ToArray())_raidInvites.Remove(key);
+   if(raid.PrivateLobby)return; // C657 sends the private removal after the acknowledgement.
    foreach(var peer in _online.Values.Where(p=>p.GamePort==s.GamePort&&p.Stream!=null)){
     if(peer.Anton==raid)await AntonProjectAsync(peer.Stream,peer,create:true);
     await SendToSessionAsync(peer,0,577,AntonPackets.Directory(ChannelRaidsFor(peer)),"raid-left-directory577");

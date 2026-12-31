@@ -187,13 +187,16 @@ public sealed partial class GameServer
             await StartBoardClockAsync(s,phase,seconds,false);
         }
         if(opening && mode is RaidPath.SiroccoGuide or RaidPath.OzmaGuide)
-        {
-            var binding=new List<byte>();
-            Wire.PutU16(binding,1);Wire.PutU32(binding,s.Sirocco!=null?6u:11u);
-            Wire.PutU16(binding,1);PutDStr(binding,row.Name,30);Wire.PutU32(binding,0);
-            await SendToSessionAsync(s,0,1615,binding.ToArray(),"raid-guide1615");
-        }
+            await SendToSessionAsync(s,0,1615,GuideBinding(s),"raid-guide1615");
         if(opening)await SendToSessionAsync(s,0,1330,[1,(byte)row.Id,(byte)(row.Id>>8),..new byte[13]],"raid-status1330");
+    }
+
+    private static byte[] GuideBinding(GameSession s)
+    {
+        var binding=new List<byte>();
+        Wire.PutU16(binding,1);Wire.PutU32(binding,s.Sirocco!=null?6u:11u);
+        Wire.PutU16(binding,1);PutDStr(binding,s.Selected.Name,30);Wire.PutU32(binding,0);
+        return binding.ToArray();
     }
 }
 

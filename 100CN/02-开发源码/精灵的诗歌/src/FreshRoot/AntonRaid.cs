@@ -54,6 +54,8 @@ public sealed class AntonRaid
     public Dictionary<int, AntonLoot> Rewards { get; set; } = new();
     public Dictionary<int, AntonLoot> RewardPlan { get; set; } = new();
     public Dictionary<int, int> SelectedCards { get; set; } = new();
+    internal bool PrivateLobby => RaidType is 6 or 7 && Options?.Single == 1;
+    internal byte ReturnDir { get; set; }
     public int ReturnTown { get; set; }
     public int ReturnArea { get; set; }
     public int ReturnX { get; set; }

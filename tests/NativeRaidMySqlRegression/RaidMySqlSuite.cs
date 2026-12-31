@@ -80,7 +80,7 @@ internal sealed class RaidMySqlSuite
         row=store.SetFatigue(account,row.Id,156)!;
         if(ticket)row=WithTicket(row,mode.Ticket,2);
         uint group=mode.Sirocco?113u:109u;
-        int type=mode.Sirocco?(mode.Squad?68:67):(mode.Squad?78:76);
+        int type=mode.Sirocco?(mode.Ticket==10316916?68:67):(mode.Ticket==490021190?78:76);
         var endpoint=table.Endpoints.Single(e=>e.Def.Group==group && e.Def.Type==type);
         var player=new GameSession {Authed=true,Account=account,Selected=row,
             Roster=store.ListCharacters(account),AcceptedQuests=CharStore.GetAcceptedQuests(row),
@@ -176,9 +176,28 @@ internal sealed class RaidMySqlSuite
         var before=Snapshot(people);
         byte single=mode.Ticket is 10316916 or 490021190 ? (byte)1 : (byte)0;
         byte hard=mode.Ticket==490018323 ? (byte)1 : (byte)0;
-        var create=Send(people,leader,656,[(byte)(mode.Sirocco?6:7),1,0,0,0,49,single,hard,0,7]);
+        var create=Send(people,leader,656,[(byte)(mode.Sirocco?6:7),1,0,0,0,49,single,hard,mode.Squad?(byte)3:(byte)0,7]);
+        if(single==1)
+        {
+            check(Order(Of(create,leader)).SequenceEqual(new[]{"0/578","1/656","0/23","0/24","0/1434"}) &&
+                leader.Area==2 && leader.X==560 && leader.Y==(mode.Sirocco?243:376) &&
+                (leader.Anton!.Id>>16)==(mode.Sirocco?0x7102u:0x6d02u),
+                mode.Name+" private lobby has native create order, group, channel and area");
+            var inspection=Of(Send(people,leader,1353,[1,..BitConverter.GetBytes(leader.Anton!.Id)]),leader);
+            check(Reply(inspection,1353,1) && inspection.Single(f=>f.Op==1353).Body.Length==
+                78+System.Text.Encoding.GetEncoding(936).GetByteCount(leader.Selected!.Name),mode.Name+" private inspection tail");
+            foreach(byte stage in new byte[]{0,1})
+            {
+                var query=Of(Send(people,leader,650,[stage]),leader);
+                var held=TicketCount(leader.Selected!,mode.Ticket);
+                check(Order(query).SequenceEqual(new[]{"0/585","0/1434","0/1448","0/1449","0/1615","1/650"}) &&
+                    query.Single(f=>f.Op==1615).Body is [0,0] &&
+                    query[0].Body[6]==(held>0?1:0) && BitConverter.ToUInt16(query[0].Body,7)==held,
+                    mode.Name+" private cost and binding precede C650");
+            }
+        }
         var header=Of(create,leader).First(f=>f.Op==578).Body;
-        check(header[19]==255 && header[24]==single && header[25]==hard && header[30]==7,
+        check(header[19]==255 && header[24]==single && header[25]==hard && header[26]==(mode.Squad?3:0) && header[30]==7,
             mode.Name+" native roster retains mode and filter");
         check(Reply(Of(create,leader),656,1) && leader.Anton is {State:AntonState.Recruiting} &&
             people.All(p=>ReferenceEquals(p.Anton,leader.Anton)) && Unchanged(people,before),
@@ -202,6 +221,15 @@ internal sealed class RaidMySqlSuite
             Unchanged(people,before),mode.Name+" opening raid does not spend tickets or daily count");
         check(people.All(p=>Has(Of(start,p),574) && ValidClock(Clock(Of(start,p)),p,mode)),
             mode.Name+" actual C658 sends fighting state and live positive N583 for every roster member");
+        if(mode.Ticket is 10316916 or 490021190)
+        {
+            var query=Of(Send(people,leader,650,[1]),leader);
+            var binding=query.Single(f=>f.Op==1615).Body;
+            check(mode.Squad ? binding is [0,0] :
+                binding.SequenceEqual(frames.Single(f=>f.Op==1615).Body) &&
+                BitConverter.ToUInt32(binding,2)==(mode.Sirocco?6u:11u),
+                mode.Name+" C650 restores only the active guide binding");
+        }
         return start;
     }
 
@@ -467,6 +495,48 @@ internal sealed class RaidMySqlSuite
             new("Sirocco guide",true,10316916,100000387,100000231,100000411,100000447),
             new("Sirocco squad",true,10316916,100000447,100000231,100000471,100000387,Squad:true)
         ];
+        foreach(var mode in modes.Where(m=>m.Ticket is 10316916 or 490021190))
+        {
+            var leader=Role(mode,ticket:false);
+            GameSession[] players=[leader];
+            try
+            {
+                Recruit(mode,players);
+                var left=Of(Send(players,leader,657,BitConverter.GetBytes((ushort)leader.Selected!.Id)),leader);
+                check(Order(left).SequenceEqual(new[]{"1/657","0/578","0/574","0/23","0/24","0/1434"}) &&
+                    leader.Anton==null && leader.Area==1 && leader.X==500 && leader.Y==230 && leader.Dir==5,
+                    mode.Name+" leave restores the exact entry point");
+            }
+            finally {Cleanup(players);}
+        }
+        foreach(var mode in new[]{modes[1],modes[5]})
+        {
+            var leader=Role(mode);
+            GameSession[] players=[leader];
+            try
+            {
+                byte raid=mode.Sirocco?(byte)6:(byte)7;
+                var invalid=Of(Send(players,leader,656,[raid,1,0,0,0,49,1,0,2,7]),leader);
+                check(Reply(invalid,656,0) && leader.Anton==null && leader.Area==1,
+                    mode.Name+" unknown submode leaves no raid or lobby");
+                // Matching100 RaidPacketTests.GuideCreation, logical C656 bodies without transport padding.
+                var sample=Convert.FromHexString(mode.Sirocco?"0605000000736972303101000007":"0707000000736F6C6F30316F01000007");
+                var actual=Of(Send(players,leader,656,sample),leader);
+                var created=actual.Single(f=>f.Op==656).Body;
+                var roster=actual.Single(f=>f.Op==578).Body;
+                check(created is [1,_,_,2,_] && created[4]==(mode.Sirocco?113:109) &&
+                    created.AsSpan(1).SequenceEqual(roster.AsSpan(0,4)) &&
+                    created.AsSpan(1).SequenceEqual(roster.AsSpan(8,4)) &&
+                    leader.Anton?.Title==(mode.Sirocco?"sir01":"solo01o"),
+                    mode.Name+" capture replay keeps private roster, group and acknowledgement consistent");
+                Send(players,leader,657,BitConverter.GetBytes((ushort)leader.Selected!.Id));
+                leader.GamePort=table.Endpoints.Single(e=>e.Def.Type==(mode.Sirocco?67:76)).Port;
+                var direct=Of(Send(players,leader,656,[raid,1,0,0,0,49,1,0,0,7]),leader);
+                check(Reply(direct,656,1) && leader.Area==2,mode.Name+" original channel still accepts guide");
+                Start(mode,players);
+            }
+            finally {Cleanup(players);}
+        }
         RejectedStart(modes[0],false,100,"Ozma missing ticket");
         RejectedStart(modes[3],true,99,"Sirocco below native minimum level");
         MissingMemberTicket(modes[3]);
