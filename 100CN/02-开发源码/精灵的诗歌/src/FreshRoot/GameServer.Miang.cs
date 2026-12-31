@@ -308,6 +308,9 @@ public sealed partial class GameServer
         _log.Write($"DIAG miang-disjoint char={s.Selected!.Id} npc={npcId} slots={slots.Count} rewards={string.Join(",", committed.Rewards.Select(r => r.ItemId + "x" + r.Granted))}");
     }
 
+    private static bool MiangResultOpen(GameSession s) =>
+        s.MiangRun is {Cleared:true} run && s.SettlementPublished && !s.PlayerDead && run.Won(s);
+
     private async Task HandleMiangPacketAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
     {
         if (!CurrentPlayer(s))
@@ -333,10 +336,7 @@ public sealed partial class GameServer
         {
             if (s.Phase=="Town" && (op is 1782 or 1891))
             {
-                s.MiangPlacedSlot=-1;
-                s.MiangPreview=null;
-                s.MiangPlacedOwner=0;
-                s.MiangFundingPrice=0;
+                s.ClearMiangPreview();
                 await SendAsync(stream,s,0,1927,MiangEnterableCompass1927(null),"miang-closed-1927");
             }
             var reply=op switch
@@ -372,9 +372,16 @@ public sealed partial class GameServer
                     _log.Write($"DIAG miang-retry-scene char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} pending=C37");
                     return;
                 }
+                // The result screen can preview the next ticket before C72.
+                // Never transfer a preview between runs or charge while still in combat.
+                if (action is 0 or 1 && !(s.Phase=="Town" && s.MiangRun==null) && !MiangResultOpen(s))
+                {
+                    await SendAsync(stream,s,1,1782,MiangDungeonAck(4,action,slot),"miang-preview-scene");
+                    return;
+                }
                 if (action == 0) // Place
                 {
-                    if (s.Phase!="Town" || s.MiangRun!=null || slot < 0 || slot > 99) { await SendAsync(stream, s, 1, 1782, MiangDungeonAck(4, action, slot), "miang-place-badslot"); return; }
+                    if (slot < 0 || slot > 99) { await SendAsync(stream, s, 1, 1782, MiangDungeonAck(4, action, slot), "miang-place-badslot"); return; }
                     var compass = JadeInventory.ReadCompasses(s.Selected!).FirstOrDefault(c => c.Slot == slot);
                     if (compass==null || !CharStore.ValidCompass(compass)) { await SendAsync(stream, s, 1, 1782, MiangDungeonAck(4, action, slot), "miang-place-missing"); return; }
                     var def = MiangCatalog.Current.FindCompass(compass.ItemId);
@@ -385,6 +392,7 @@ public sealed partial class GameServer
                             $"未央幻境 · {def.Floor} 阶司南需要 {def.MinLevel} 级，未扣司南。");
                         return;
                     }
+                    s.MiangPreviewRun=s.MiangRun?.Admission;
                     s.MiangPlacedSlot = slot;
                     s.MiangPlacedOwner=s.Selected.Id;
                     s.MiangPreview=compass with {Raw=(byte[])compass.Raw.Clone()};
@@ -395,10 +403,13 @@ public sealed partial class GameServer
                 }
                 if (action == 1) // Remove
                 {
-                    s.MiangPlacedSlot = -1;
-                    s.MiangPreview=null;
-                    s.MiangPlacedOwner=0;
-                    s.MiangFundingPrice = 0;
+                    if (s.MiangPreview?.Slot!=slot || s.MiangPlacedOwner!=s.Selected!.Id ||
+                        s.MiangPreviewRun!=s.MiangRun?.Admission)
+                    {
+                        await SendAsync(stream,s,1,1782,MiangDungeonAck(4,action,slot),"miang-remove-stale");
+                        return;
+                    }
+                    s.ClearMiangPreview();
                     await SendAsync(stream, s, 0, 1927, MiangEnterableCompass1927(null), "miang-remove-1927");
                     await SendAsync(stream, s, 1, 1782, MiangDungeonAck(0, action, slot), "miang-remove-ok1782");
                     return;
@@ -494,7 +505,7 @@ public sealed partial class GameServer
     {
         if (s.Phase!="Town" || s.Selected==null || s.Selected.Id!=s.MiangPlacedOwner ||
             s.MiangPreview is not {} preview || s.MiangPlacedSlot!=slot || preview.Slot!=slot ||
-            slot<0 || slot>99 || s.MiangRun!=null)
+            slot<0 || slot>99 || s.MiangRun!=null || s.MiangPreviewRun!=null)
         {
             await SendAsync(stream, s, 1, 1782, MiangDungeonAck(4, 2, slot), "miang-enter-not-placed");
             return;
@@ -583,10 +594,7 @@ public sealed partial class GameServer
             m.EntryPetSerial = PetProgress.Equipped(committedRows[i])?.Serial ?? 0;
             m.PetFatiguePaid = m.EntryPetSerial == 0 ? 0 : Math.Max(0,
                 CharStore.GetFatigueAt(beforeEntry[i], now) - CharStore.GetFatigueAt(committedRows[i], now));
-            m.MiangPlacedSlot = -1;
-            m.MiangPreview=null;
-            m.MiangPlacedOwner=0;
-            m.MiangFundingPrice = 0;
+            m.ClearMiangPreview();
             m.MiangRun=instances[i];
             m.ActiveDungeonRoute=null;
             m.PreDungeonTown = m.Town;

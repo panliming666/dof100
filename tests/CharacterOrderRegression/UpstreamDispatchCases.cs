@@ -118,12 +118,11 @@ internal static class UpstreamDispatchCases
         // Wire transforms N1 in transit. Assert ordering on frames, identity on the logical endpoint.
         int channel=back.FindIndex(f=>f.Class==0&&f.Op==1&&f.Body.Length==28);
         int ack=back.FindIndex(f=>f.Class==1&&f.Op==7);
-        // One character: 10-byte trailer, 68-byte tail, Oculus at tail +51.
-        check(back.Single(f=>f.Op==2&&f.Body[0]==2).Body[^29..^19].SequenceEqual(new byte[]{0,0,1,0,0,0,0,0,0,0}),
-            "C7 returns the completed Oculus prerequisite before the next C4");
+        check(back.Single(f=>f.Class==1&&f.Op==7).Body.SequenceEqual((byte[])[1,..new byte[15]]),
+            "C7 native response is one success byte and fifteen padding bytes");
         check(ack>=0 && channel>ack &&
             table.TryGetChannelByPort(viewer.GamePort,out var group,out var number) && group==99 && number==lobby.Def.Id &&
-            back.FindIndex(f=>f.Op==2&&f.Body[0]==2)>channel && viewer.GamePort==lobby.Port &&
+            !back.Any(f=>f.Op==2&&f.Body[0]==2) && viewer.GamePort==lobby.Port &&
             viewer.Selected==null && viewer.SpecialPartyMode==0 && viewer.LastOculusCounts==null &&
             !viewer.OculusMovieDone,"remote Oculus C7 sends lobby identity before the roster and clears transient state");
         await Send(viewer,8,[255,255,2]);
@@ -210,6 +209,7 @@ internal static class UpstreamDispatchCases
         solo.GamePort=exile.GamePort;
         exile.IsLoopback=false;
         await Send(exile,7,[]);
+        await Send(exile,8,[255,255,2]);
         var listedAgain=Frames(exile).Single(f=>f.Op==2&&f.Body[0]==2).Body;
         check(listedAgain[^27]==0 && listedAgain[^24]==1 && exile.GamePort==lobby.Port &&
             exile.SpecialPartyMode==0 && exile.PartyId==0 && exile.Selected==null,
@@ -233,5 +233,92 @@ internal static class UpstreamDispatchCases
         await Send(solo,1816,[]);
         check(solo.Selected.StateJson==receipt && !Frames(solo).Any(f=>f.Class==0&&f.Op==23),
             "Exile duplicate start neither teleports again nor spends more fatigue");
+
+        table=new ChannelTable(File.ReadAllText("tests/fixtures/channel_info.etc"),includeNeo:true,remote:true);
+        game=new GameServer(cfg,store,log,table:table);
+        online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(game)!;
+        var remoteLobby=table.DirectoryEndpoints.First(e=>e.Def.Type==22 && e.Def.Group==99);
+        var night=Player(10);
+        var nightRole=night.Selected!;
+        var nightState=System.Text.Json.Nodes.JsonNode.Parse(nightRole.StateJson)!.AsObject();
+        nightState["completed_quests"]=new System.Text.Json.Nodes.JsonArray(12380);
+        nightRole=(CharRow)save.Invoke(store,[nightRole,nightState.ToJsonString()])!;
+        online.TryRemove(nightRole.Id,out _);
+        night.Selected=null;
+        night.IsLoopback=false;
+        night.Roster=[nightRole];
+        night.GamePort=table.DirectoryEndpoints.Single(e=>e.Def.Type==74).Port;
+        await Send(night,4,[0,0]);
+        check(night.Selected?.Id==nightRole.Id && night.Town==94 && night.Area==0 &&
+            Frames(night).Any(f=>f.Class==1&&f.Op==4&&f.Body[0]==1),"qualified C4 enters Night of Revelation");
+        await Send(night,7,[]);
+        check(!Frames(night).Any(f=>f.Op==2),"Revelation waits for C8 before publishing the roster");
+        await Send(night,8,[255,255,2]);
+        var nightRoster=Frames(night).Single(f=>f.Class==0&&f.Op==2&&f.Body[0]==2).Body;
+        check(nightRoster[^29..^19].SequenceEqual(new byte[]{0,0,0,0,0,0,1,0,0,0}),
+            "Revelation C7 and C8 retain the isolated quest 12380 flag");
+        await Send(night,4,[0,0]);
+        check(night.Selected?.Id==nightRole.Id && night.GamePort==remoteLobby.Port && night.Town==38 &&
+            night.Area==1 && Frames(night).Any(f=>f.Class==1&&f.Op==4&&f.Body[0]==1) &&
+            CharStore.GetCompletedQuests(store.FindCharacter(nightRole.Id)!).SequenceEqual(new uint[]{12380}),
+            "same Revelation character returns to Seria with its original quest state");
+        foreach(var endpoint in table.DirectoryEndpoints.Where(e=>e.Def.Type is 22 or 8 or 13))
+        {
+            var plain=Player(9);
+            plain.GamePort=endpoint.Port;
+            plain.IsLoopback=false;
+            await Send(plain,7,[]);
+            check(plain.GamePort==endpoint.Port && !Frames(plain).Any(f=>f.Op==1),
+                $"C7 keeps town or duel port {endpoint.Port} unchanged");
+        }
+        var switcher=Player(8);
+        var first=switcher.Selected!;
+        var alternate=store.CreateCharacter(first.AccountId,"B"+first.Name[1..],0,1)!;
+        var endpoints=table.DirectoryEndpoints.Where(e=>e.Def.Type is not (8 or 13 or 22)).ToArray();
+        check(new[]{45,50,54,63,67,68,69,71,72,73,74,75,76,78,79}.All(type=>endpoints.Any(e=>e.Def.Type==type)),
+            "special return tests include both squad channels and all enabled special groups");
+        foreach(var source in endpoints)
+        {
+            var original=switcher.Selected!.Id;
+            switcher.GamePort=source.Port;
+            switcher.IsLoopback=false;
+            await Send(switcher,7,[]);
+            await Send(switcher,8,[255,255,2]);
+            int sameIndex=switcher.Roster.FindIndex(r=>r.Id==original);
+            await Send(switcher,4,BitConverter.GetBytes(checked((ushort)sameIndex)));
+            check(switcher.Selected?.Id==original && switcher.GamePort==remoteLobby.Port && switcher.Town==38 &&
+                switcher.Area==1 && Frames(switcher).Any(f=>f.Class==1&&f.Op==4&&f.Body[0]==1),
+                $"C4 after type {source.Def.Type} reselects the same character in town");
+            switcher.GamePort=source.Port;
+            switcher.IsLoopback=false;
+            switcher.SpecialPartyMode=2;
+            switcher.SpecialPeerActorsInitialized=true;
+            switcher.RevelationEntry=Guid.NewGuid();
+            switcher.MiangPlacedSlot=5;
+            switcher.MiangPlacedOwner=switcher.Selected!.Id;
+            switcher.MiangFundingPrice=100;
+            switcher.LastOculusCounts=[1];
+            var next=switcher.Selected.Id==first.Id?alternate:first;
+            await Send(switcher,7,[]);
+            var frames=Frames(switcher);
+            int notice=frames.FindIndex(f=>f.Class==0 && f.Op==1 && f.Body.Length==28);
+            int ackIndex=frames.FindIndex(f=>f.Class==1&&f.Op==7);
+            check(ackIndex>=0 && notice>ackIndex && switcher.TownRosterSourceType==source.Def.Type &&
+                !frames.Any(f=>f.Op==2&&f.Body[0]==2) && switcher.GamePort==remoteLobby.Port &&
+                switcher.Selected==null && !switcher.SpecialPeerActorsInitialized && switcher.SpecialPartyMode==0 &&
+                switcher.RevelationEntry==Guid.Empty && switcher.MiangPlacedOwner==0 && switcher.MiangFundingPrice==0 &&
+                switcher.MiangPlacedSlot==-1 && switcher.LastOculusCounts==null,
+                $"C7 resets special type {source.Def.Type} before the new roster");
+            await Send(switcher,8,[255,255,2]);
+            var townList=Packets.Roster(switcher.Roster,cfg.RosterSlots,(byte)source.Def.Type);
+            check(Frames(switcher).Single(f=>f.Class==0&&f.Op==2&&f.Body[0]==2).Body.SequenceEqual(townList),
+                $"C7 and C8 keep the town selector consistent for type {source.Def.Type}");
+            var index=switcher.Roster.FindIndex(r=>r.Id==next.Id);
+            await Send(switcher,4,BitConverter.GetBytes(checked((ushort)index)));
+            check(switcher.Selected?.Id==next.Id && switcher.GamePort==remoteLobby.Port && switcher.Town==38 &&
+                switcher.Area==1 && Frames(switcher).Any(f=>f.Class==1&&f.Op==4&&f.Body[0]==1) &&
+                CharStore.GetCompletedQuests(switcher.Selected).SequenceEqual(CharStore.GetCompletedQuests(next)),
+                $"C4 after type {source.Def.Type} allows another character without granting special access");
+        }
     }
 }

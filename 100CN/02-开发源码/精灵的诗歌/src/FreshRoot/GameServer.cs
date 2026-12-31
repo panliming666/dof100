@@ -487,7 +487,8 @@ public sealed partial class GameServer
 		// DIAG blade-song-convert: 满100/活动结束未满100的活动角色在名单阶段转正常（幂等）。
 		BladeSongConvertRoster(s);
         bool primed = await PrimeRosterAdventureAsync(stream, s);
-		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster, _cfg.RosterSlots), "roster");
+        byte townSource = LoginChannelType(s)==22 ? s.TownRosterSourceType : (byte)0;
+		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster, _cfg.RosterSlots, townSource), "roster");
         await SendAccountOptionsAsync(stream,s);
 		await PublishActivityDisplayAsync(stream,s,"roster-activities108");
 		await SendAsync(stream, s, 0, 1588, BladeSongRosterBody(s), "roster-bladesong1588"); // 成长加速作战选角，关闭时保留原空包
@@ -694,7 +695,8 @@ public sealed partial class GameServer
     private byte[] SelectedUserInfo549For(GameSession s)
     {
         var actor=s.Selected;
-        var profile=SelectedActorProfile(actor,Mode1SkillsFor(s),NativeAdventureLevelFor(s));
+        var profile=InjectTalismansAndRunesIntoMode1(
+            SelectedActorProfile(actor,Mode1SkillsFor(s),NativeAdventureLevelFor(s)),actor);
         FillUserChannel(profile,s);
         BitConverter.GetBytes(checked((ushort)actor.Id)).CopyTo(profile,26);
         return profile;
@@ -2310,7 +2312,7 @@ public sealed partial class GameServer
 		await SendMasteryIfChangedAsync(stream, s, force: true);
 		await SendAsync(stream, s, 0, 13, Packets.ItemHead13(), "town-item13-head");
 		await SendAsync(stream, s, 0, 1437, S100LogBytes.Town1437.ToArray(), "town-1437");
-		await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(47u), "town-item13-c47");
+		await SendJadesAsync(stream, s);
         // 穿戴有技能要求的光剑时，先同步实际已学技能，避免首轮校验请求卸剑。
         bool earlySkills=s.Selected is {} equipped && CharStore.WearsLearnedLightSword(equipped);
         if (earlySkills)
@@ -2339,7 +2341,6 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 0, 14, TalismanWorn14(wt), "town-talisman-worn14");
 			}
 		}
-		await SendJadesAsync(stream, s);
 		await SendCompassesAsync(stream, s);
 		ushort num = (ushort)(((object)s.Selected == null) ? 8 : CharStore.GetCargoCapacity(s.Selected));
         await SendAsync(stream,s,0,13,Packets.PersonalCargo13(s.Selected),"town-item13-c2");
@@ -3381,12 +3382,11 @@ public sealed partial class GameServer
 			break;
 		}
 		case 7:
-            bool returnFromRaid = CurrentPlayer(s) && s.IsLoopback && IsAnyRaidChannel(s);
-            // The selector checks special-channel eligibility locally before sending C4.
-            // Return both remote and local C7 sessions to the normal logical lobby.
-            bool returnFromOculus = CurrentPlayer(s) && IsOculusChannel(s);
-            bool returnFromExile = CurrentPlayer(s) && IsSpecialChannel(s,105);
-            byte priorRaidType = returnFromRaid ? LoginChannelType(s) : (byte)0;
+            // C7 ends a special-channel visit. C3 is the separate channel-switch path.
+            // Keep ordinary lines and the two PvP flows on their existing endpoints.
+            byte priorChannelType = LoginChannelType(s);
+            bool returnFromSpecial = CurrentPlayer(s) && priorChannelType is not (22 or 8 or 13);
+            bool returnFromRaid = returnFromSpecial && IsAnyRaidChannel(s);
             LeaveExpedition(s);
             s.AuctionSearchRequest = null;
             s.EntryQuestSyncPending = false;
@@ -3410,22 +3410,26 @@ public sealed partial class GameServer
             s.GrowthRun=null;
             s.AccelerationRun=null;
             s.ForestRun=null;
-            if (returnFromOculus || returnFromExile)
+            s.MiangRun=null;
+            s.ClearMiangPreview();
+            if (returnFromSpecial)
             {
+                // Detach this session only. No changes to other party members, paid
+                // entries, inventory or persisted quest completion.
+                if (returnFromRaid) LeaveClassicRaidMap(s);
                 s.SpecialRunKind=0; s.SpecialRunPartyId=0; s.SpecialRunMembers=0; s.SpecialPartyMode=0;
                 s.SpecialRunInitialMembers=0;
+                s.SpecialPeerActorsInitialized=false;
+                s.ActiveDungeonRoute=null;
+                s.RevelationEntry=Guid.Empty;
+                s.Evildom=null; s.EvildomRewards=[];
+                s.BlackCrow=null; s.BlackCrowRewards=[]; s.PendingChangeAbility=null;
                 s.Exile=null; s.ExileRewards=[]; s.ExileTalismanRewards=[];
                 s.Oculus=null; s.OculusMovieDone=false; s.OculusNotifyState=-1;
                 s.OculusGridReplayDue=default; s.OculusGridReplayMap=0;
                 s.OculusRewards=Array.Empty<(uint,uint)>(); s.LastOculusCounts=null;
-            }
-            if (returnFromRaid)
-            {
-                // C7 归还的是旧角色的队伍和战局。实扣门票、次数和结算原样保留。
-                LeaveClassicRaidMap(s);
                 s.Anton=null; s.RaidWaiting=false; s.AntonVisitToken=Guid.Empty;
-                s.Sirocco=null; s.Ozma=null; s.Prey=null; s.CosmoFiend=null;
-                s.SpecialRunKind=0; s.SpecialRunPartyId=0; s.SpecialRunMembers=0; s.SpecialPartyMode=0;
+                s.Sirocco=null; s.SiroccoChallenge=null; s.Ozma=null; s.Prey=null; s.CosmoFiend=null;
                 s.SiroccoRewards=s.OzmaRewards=s.PreyRewards=s.CosmoFiendRewards=Array.Empty<(uint,uint)>();
             }
             s.SoulTournament=null;
@@ -3446,21 +3450,23 @@ public sealed partial class GameServer
 			s.ChallengeAwardPending = false;
 			s.Phase = "CharacterList";
 			foreach(int removed in UnregisterOnline(s))await RefreshFriendPresenceAsync(removed);
-			// The return-to-roster callback always consumes a U32. The local build
-			// has no external session to report, so use its explicit zero value.
-			await SendAsync(stream, s, 1, 7, Packets.AckU32(0), "ack-return");
-            if ((returnFromRaid || returnFromOculus || returnFromExile) && _table?.DirectoryEndpoints.FirstOrDefault(e=>e.Def.Type==22 && e.Def.Group==99) is {} lobby)
+			// Native return consumes 16 bytes. C8 (FF FF 02) requests the roster
+			// after the client has left the world, so do not send it twice.
+			var returnAck=new byte[16];
+			returnAck[0]=1;
+			await SendAsync(stream, s, 1, 7, returnAck, "ack-return");
+            if (returnFromSpecial && (_table?.DirectoryEndpoints.FirstOrDefault(e=>e.Def.Type==22 && e.Def.Group==99)
+                ?? _table?.DirectoryEndpoints.FirstOrDefault(e=>e.Def.Type==22)) is {} lobby)
             {
                 // Keep this connection. Explicit C3 channel switches do not take this path.
                 s.GamePort=lobby.Port;
                 s.ChannelReconnect=false;
-                await SendAsync(stream,s,0,1,ChannelOp1For(s),
-                    returnFromOculus?"oculus-return-town1":returnFromExile?"exile-return-town1":"raid-return-town1");
+                s.TownRosterSourceType=priorChannelType;
+                await SendAsync(stream,s,0,1,ChannelOp1For(s),$"special-return-town1-from-{priorChannelType}");
 #if CN100_SHORTCUTS
-                if (returnFromRaid) _rosterReturn=new(new(s),priorRaidType);
+                if (returnFromRaid && s.IsLoopback) _rosterReturn=new(new(s),priorChannelType);
 #endif
             }
-			await SendRosterAsync(stream, s);
 			break;
 		case 63:
 		{
@@ -6482,6 +6488,14 @@ public sealed partial class GameServer
 			// fix-card-autoflip-exit: 离开结算界面（回城）时，没翻的免费牌不能丢。
 			// 10 秒超时自动翻只在 Phase=="Dungeon" 时触发；这里 Phase 一变成 Town 就再也不会触发。
 			if (!leavingDestiny && s.SoulRush==null && s.Altar==null && s.Grave==null && s.Land==null && s.ForestRun == null && s.GrowthRun == null && s.AccelerationRun == null && s.DungeonId!=CharStore.RevelationDungeon) await ClaimFreeCardOnExitAsync(stream,s,"exit");
+            if (s.MiangRun is {} exitingRun)
+            {
+                if (op==72 && body is [1,2,1] && s.MiangPreviewRun==exitingRun.Admission &&
+                    s.MiangPlacedOwner==s.Selected?.Id && MiangResultOpen(s))
+                    s.MiangPreviewRun=null;
+                else
+                    s.ClearMiangPreview();
+            }
 			await TryIssueDamagedCompassMailAsync(s);
 			if (TutorialCatalog.IsTutorial(s.DungeonId))
 			{

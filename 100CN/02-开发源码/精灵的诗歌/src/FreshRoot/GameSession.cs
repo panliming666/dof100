@@ -85,6 +85,8 @@ public sealed class GameSession
 
     public byte[]? LastOculusCounts;
     public bool ChannelReconnect;
+    // The CN selector remembers the original channel until the connection closes.
+    public byte TownRosterSourceType;
 
     public bool ChannelEntryAreaPending;
     public bool InLoginRoom;
@@ -228,6 +230,15 @@ public sealed class GameSession
 	public int MiangPlacedSlot = -1;
     internal int MiangPlacedOwner;
     internal JadeItem MiangPreview;
+    internal Guid? MiangPreviewRun;
+    internal void ClearMiangPreview()
+    {
+        MiangPreviewRun=null;
+        MiangPreview=null;
+        MiangPlacedSlot=-1;
+        MiangPlacedOwner=0;
+        MiangFundingPrice=0;
+    }
 	public int MiangFundingPrice = 0;
 	public MiangRunState? MiangRun;
 	public DateTimeOffset OculusGridReplayDue; public uint OculusGridReplayMap;

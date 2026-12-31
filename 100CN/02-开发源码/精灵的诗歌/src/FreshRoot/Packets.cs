@@ -10917,8 +10917,28 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	public static byte[] Roster(IReadOnlyList<CharRow> chars, int slots = AppConfig.RosterCapacity)
+	// CN100 mode 2. The selector consults this row before C4, when the quest
+	// list is not loaded yet. Keep legacy slots and the +65 favourite byte intact.
+	private static readonly (byte Type, uint Quest, int Level)[] SpecialChannelPrerequisites =
+	[
+		(45,8672,95),   // +49 Fiend War
+		(50,8935,95),   // +50 Prey
+		(63,12167,100), // +51 Oculus
+		(67,12312,100), // +52 Siroco (including squad)
+		(75,8751,100),  // +53 Aeterna
+		(72,12361,100), // +54 Exile
+		(74,12380,100), // +55 Night of Revelation
+		(73,12392,100), // +56 Black Purgatory
+		(76,12422,100), // +57 Ozma (including squad)
+		(69,8721,100)   // +58 Miang
+	];
+
+	public static byte[] Roster(IReadOnlyList<CharRow> chars, int slots = AppConfig.RosterCapacity, byte townSource = 0)
 	{
+		// On return to a normal lobby the CN selector still checks the old channel
+		// before sending C4. All rows may enter town. Scope this to that one UI
+		// field on this connection only. Dungeon eligibility uses actual quests.
+		int townGate = townSource switch { 68 => 67, 78 => 76, _ => townSource };
 		List<byte> list = new List<byte>();
 		PutU8(list, 2);
 		PutU8(list, (byte)chars.Count);
@@ -10972,14 +10992,10 @@ public static partial class Packets
 			PutU8(list, 0);
 			PutU8(list, 0);
 			PutU8(list, 4);
-			PutZ(list, 14);
-			// 100CN checks N2 tail +51 (Oculus) and +54 (Exile) before C4.
-			// Roster order differs from enterablespecialchannel.etc.
-			var completed = charRow.Level >= 100 ? CharStore.GetCompletedQuests(charRow) : null;
-			PutU8(list, completed?.Contains(12167u) == true ? (byte)1 : (byte)0);
-			PutZ(list, 2);
-			PutU8(list, completed?.Contains(12361u) == true ? (byte)1 : (byte)0);
-			PutZ(list, 4);
+			PutZ(list, 12);
+			var completed = charRow.Level >= 95 ? CharStore.GetCompletedQuests(charRow) : null;
+			foreach (var (type,quest,level) in SpecialChannelPrerequisites)
+				PutU8(list, type == townGate || (charRow.Level >= level && completed?.Contains(quest) == true) ? (byte)1 : (byte)0);
 			Wire.PutU32(list, 0u);
 			Wire.PutU16(list, 1);
 			// Native N2 roster tail +65 restores the preferred top-row slot on every login.

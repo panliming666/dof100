@@ -83,6 +83,27 @@ try
         start=tail+68;
     }
     Check(start+10==eyeRoster.Length,"Oculus roster preserves all following record boundaries");
+    int[] channelQuests=[8672,8935,12167,12312,8751,12361,12380,12392,12422,8721];
+    byte[] sourceTypes=[45,50,63,67,75,72,74,73,76,69];
+    for(int i=0;i<channelQuests.Length;i++)
+    {
+        int minimum=i<2?95:100;
+        var qualified=eye with {Level=minimum,StateJson=JsonSerializer.Serialize(new{completed_quests=new[]{channelQuests[i]}})};
+        byte[] flags=new byte[10];flags[i]=1;
+        var townOnly=missing with {Level=1};
+        var normal=Packets.Roster([townOnly]);
+        var returning=Packets.Roster([townOnly],townSource:sourceTypes[i]);
+        normal[^(29-i)]=1;
+        Check(returning.SequenceEqual(normal) && Packets.Roster([townOnly])[^29..^19].All(v=>v==0),
+            $"Town selection after {sourceTypes[i]} changes only the cached UI gate on that connection");
+        Check(Packets.Roster([qualified])[^29..^19].SequenceEqual(flags) &&
+            Packets.Roster([qualified with {Level=minimum-1}])[^29..^19].All(v=>v==0),
+            $"N2 special channel prerequisite {channelQuests[i]} is independent and level gated");
+    }
+    Check(Packets.Roster([missing],townSource:68).SequenceEqual(Packets.Roster([missing],townSource:67)) &&
+        Packets.Roster([missing],townSource:78).SequenceEqual(Packets.Roster([missing],townSource:76)) &&
+        new byte[]{8,13,22,54,71,79}.All(type=>Packets.Roster([missing],townSource:type).SequenceEqual(Packets.Roster([missing]))),
+        "Squad channels use their raid gate and ungated channels leave all fields intact");
     if (args.Contains("--mysql"))
     {
         result["mysql"] = "running";

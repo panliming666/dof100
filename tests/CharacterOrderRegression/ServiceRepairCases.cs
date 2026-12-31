@@ -216,8 +216,13 @@ internal static class ServiceRepairCases
                 var ticket=catalog.CompassesByItemId.Values.First(c=>c.DungeonId==dungeon && !c.Party && !c.Damaged);
                 var raw=catalog.CreateCompassRaw(ticket.ItemId,new Random(22));
                 var reserve=catalog.CreateCompassRaw(ticket.ItemId,new Random(45));
+                const int blue=400410183;
+                var jade=catalog.CreateOddRaw(blue,1,new Random(57));
+                jade[13]=0;
+                BinaryPrimitives.WriteUInt16LittleEndian(jade,204);
                 Seed(root=>{
                     root["fatigue"]=100;
+                    root["jade_inventory"]=JsonSerializer.SerializeToNode(new[]{new JadeItem(204,blue,jade)});
                     root["miang_compasses"]=JsonSerializer.SerializeToNode(new[]{new JadeItem(4,ticket.ItemId,raw),new JadeItem(6,ticket.ItemId,reserve)});
                 });
                 byte[] Action1782(byte action,int slot)
@@ -229,6 +234,13 @@ internal static class ServiceRepairCases
                 await Send(132,[]);
                 check(Frames().Any(f=>f.Op==23) && Frames().Any(f=>f.Op==24) && s.Phase=="Town",
                     "ordinary uncommitted selector cancel still restores town");
+                byte[] projection=[1,204,..BitConverter.GetBytes(blue),..jade[128..144]];
+                bool HasPower(byte[] actor)=>actor.AsSpan().IndexOf(projection)>=0;
+                foreach(var method in new[]{"SelectedUserInfo549For","TownUserInfo549For"})
+                {
+                    var profile=typeof(GameServer).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic)!;
+                    check(HasPower((byte[])profile.Invoke(game,[s])!),$"{method} retains the equipped jade before opening the gate");
+                }
                 var initial=s.Selected!;
                 await Send(1782,Action1782(2,4));
                 check(Frames().Single(f=>f.Op==1782).Body[1]!=0 && store.FindCharacter(role.Id)!.StateJson==initial.StateJson,
@@ -254,6 +266,8 @@ internal static class ServiceRepairCases
                     start[13]==1 && Frame(1926).SequenceEqual(state) && Frame(1782) is {Length:16} ack &&
                     ack[0]==1 && ack[1]==0 && ack[5]==2 && BitConverter.ToUInt32(ack,6)==4,
                     "Miang N5 authorizes actual N28 dungeon, N29 starts its first map and C1782 identifies slot 4");
+                check(JadeInventory.WornVirtualPower(initial)>0 &&
+                    entry.Any(f=>f.Op==2 && HasPower(f.Body)),"Miang first scene sends worn blue power in mode 1");
                 var charged=store.FindCharacter(role.Id)!;
                 check(compassDelta[0]==48 && BitConverter.ToUInt16(compassDelta,3)==4 &&
                     BitConverter.ToUInt32(compassDelta,5)==uint.MaxValue && JadeInventory.ReadCompasses(charged).Single().Slot==6 &&
@@ -341,6 +355,36 @@ internal static class ServiceRepairCases
                     }
                     await Send(39,Kill(admitted.RoomMonsters[s.Room].Single().Actor));
                     check(admitted.Won(s) && admitted.Cleared,"Miang C39 on the final boss clears the instance");
+                    await Send(1782,Action1782(0,6));
+                    check(s.MiangPreview==null,"no next compass before settlement");
+                    await Send(46,new byte[53]);
+                    await Send(69,[]);
+                    await Send(70,[]);
+                    check(s.SettlementPublished && s.MiangRun==admitted,"Miang result board is live");
+                    var paid=store.FindCharacter(role.Id)!.StateJson;
+                    await Send(1782,Action1782(0,6));
+                    check(Frames().TakeLast(3).Select(f=>f.Op).SequenceEqual(new ushort[]{1927,1926,1782}) &&
+                        s.MiangPreviewRun==admitted.Admission,"preview on the result board is tied to this run");
+                    await Send(1782,Action1782(1,4));
+                    check(s.MiangPlacedSlot==6,"wrong slot cannot clear the preview");
+                    await Send(1782,Action1782(1,6));
+                    check(s.MiangPreview==null,"can remove preview on the result board");
+                    await Send(1782,Action1782(0,6));
+                    await Send(1782,Action1782(2,6));
+                    check(Frames().Single(f=>f.Op==1782).Body[1]!=0 && store.FindCharacter(role.Id)!.StateJson==paid,
+                        "selection and premature enter never charge a second ticket or fatigue");
+                    await Send(72,[1,2,1]);
+                    check(s.Phase=="Town" && s.MiangRun==null && s.MiangPlacedSlot==6 &&
+                        s.MiangPreviewRun==null && Frames().Any(f=>f.Op==2 && HasPower(f.Body)),
+                        "C72 returns with virtual power and the next ticket selected");
+                    await Send(1782,Action1782(2,6));
+                    check(s.MiangRun!=null && s.MiangRun!=admitted && Frames().Any(f=>f.Op==29) &&
+                        !JadeInventory.ReadCompasses(store.FindCharacter(role.Id)!).Any(c=>c.Slot==6),
+                        "revalidated C1782 starts the next paid run");
+                    var nextPaid=store.FindCharacter(role.Id)!.StateJson;
+                    await Send(1782,Action1782(2,6));
+                    check(!Frames().Any(f=>f.Op==29) && store.FindCharacter(role.Id)!.StateJson==nextPaid,
+                        "repeated next entry cannot double charge");
                 }
                 await Send(42,[]);
                 check(Ack(42) && s.Phase=="Town" && s.MiangRun==null && Frames().Any(f=>f.Op==24),

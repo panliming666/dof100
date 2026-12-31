@@ -123,19 +123,21 @@ public static class JadeInventory
         return mount.Length != 0 && Array.IndexOf(odd.Mounts, mount) >= 0;
     }
 
-    public static int WornVirtualPower(CharRow row)
+    internal static IEnumerable<JadeItem> Worn(CharRow row)
     {
-        int total=0;
-        foreach(var cell in Read(row).Where(p=>p.Slot is >=201 and <=208).GroupBy(p=>p.Slot))
+        if (!row.StateJson.Contains("\"jade_inventory\"",StringComparison.Ordinal)) yield break;
+        foreach(var cell in Read(row).Where(p=>p.Slot is >=200 and <=208).GroupBy(p=>p.Slot).OrderBy(g=>g.Key))
         {
             if(cell.Count()!=1)continue;
             var item=cell.First();
             if(item.Raw is {Length:153} && item.Raw[13]==0 && BitConverter.ToUInt32(item.Raw,2)==item.ItemId &&
                MiangCatalog.Current.FindOdd(item.ItemId) is {} odd && CanWearOdd(odd,item.Slot))
-                total+=MiangCatalog.Current.VirtualOddPower(item.Raw);
+                yield return item;
         }
-        return total;
     }
+
+    public static int WornVirtualPower(CharRow row) =>
+        Worn(row).Where(item=>item.Slot!=200).Sum(item=>MiangCatalog.Current.VirtualOddPower(item.Raw));
 
     public static byte[] Bag(CharRow row)
     {
