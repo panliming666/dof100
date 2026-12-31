@@ -95,7 +95,7 @@ public sealed partial class CharStore
             if(gear||part>=0)
             {
                 if(amount+gifts.Count>9)throw new InvalidDataException("每批最多 9 封邮件。");
-                for(int i=0;i<amount;i++)gifts.Add(new(id,1,gear&&(level!=0||type!=0||forge!=0)?new CraftState(id,Type:type,Upgrade:level,Forge:(byte)forge):null));
+                for(int i=0;i<amount;i++)gifts.Add(new(id,1,gear&&(level!=0||type!=0||forge!=0)?GmGiftCraft(id,type,level,(byte)forge):null));
             }
             else
             {

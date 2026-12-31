@@ -149,6 +149,31 @@ public sealed partial class CharStore
     }
 
     internal static bool EditableGear(long item)=>WornSlotForEquipment(item) is >=11 and <=23 and not 17;
+    // The GM UI and saved delivery plans use Strength/Intelligence/Vitality/Spirit.
+    // Native gear uses Vitality/Spirit/Strength/Intelligence (amplifyitem.etc).
+    // This permutation is its own inverse. Convert only at the GM boundary.
+    internal static int SwapGmCraftAttribute(int value)=>value switch
+    {
+        0=>0, 1=>3, 2=>4, 3=>1, 4=>2,
+        _=>throw new InvalidDataException("无效的增幅属性。")
+    };
+    // CN100 etc/amplifyitem.etc: base 5 for each stat, scaled by rarity and
+    // truncated. The client applies the upgrade bonus separately.
+    internal static int GmAmplificationValue(long item,int nativeType,CraftState previous=null)
+    {
+        if(nativeType==0)return 0;
+        if(previous?.Item==item && previous.Type==nativeType && previous.Value>0)return previous.Value;
+        return EquipmentMetadata.Rarity(item) switch
+        {
+            0 or 1 or 2=>5, 3 or 5=>6, 4 or 6=>7, 7=>8,
+            _=>throw new InvalidDataException("缺少装备稀有度，无法确定增幅基础值。")
+        };
+    }
+    internal static CraftState GmGiftCraft(long item,int attribute,int level,byte forge=0)
+    {
+        int type=SwapGmCraftAttribute(attribute);
+        return new(item,type,GmAmplificationValue(item,type),Upgrade:level,Forge:forge);
+    }
     internal static object ItemOptions(long item)=>new{itemId=item,canEdit=EditableGear(item),slot=WornSlotForEquipment(item),
         maxLevel=31,attributes=new[]{"强化","力量","智力","体力","精神"}};
     internal static object[] GmGear(CharRow row)
@@ -160,7 +185,7 @@ public sealed partial class CharStore
             .Where(x=>EditableGear(x.item)&&!LockedForCraft(root,x.slot))
             .Select(x=>new{x.slot,x.item,state=records.GetValueOrDefault(x.slot)??new CraftState(x.item)})
             .Where(x=>x.state.Item==x.item&&x.state.Type is >=0 and <=4&&x.state.GrowthUntil==0&&x.state.PrivilegeLease==0)
-            .Select(x=>(object)new{slot=x.slot,item=x.item,level=x.state.Upgrade,attribute=x.state.Type,forge=x.state.Forge,
+            .Select(x=>(object)new{slot=x.slot,item=x.item,level=x.state.Upgrade,attribute=SwapGmCraftAttribute(x.state.Type),forge=x.state.Forge,
                 token=GearGuard(row,x.slot)}).ToArray();
     }
     internal object ChangeGear(CharRow row,JsonElement args)
@@ -173,8 +198,9 @@ public sealed partial class CharStore
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         var records=(root["equipment_craft"]??=new JsonObject()).AsObject();
         var gear=(records[slot.ToString()]??=JsonSerializer.SerializeToNode(new CraftState(item))!).AsObject();
-        gear["Upgrade"]=level;gear["Type"]=type;
-        if(target.GetProperty("attribute").GetInt32()!=type)gear["Value"]=0;
+        int nativeType=SwapGmCraftAttribute(type);
+        gear["Upgrade"]=level;gear["Type"]=nativeType;
+        gear["Value"]=GmAmplificationValue(item,nativeType,GetCraftState(row).GetValueOrDefault(slot));
         return SaveGm(row,root,$"装备 #{item} 已调整为 +{level}。");
     }
 }

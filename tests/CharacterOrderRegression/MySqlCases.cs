@@ -126,5 +126,6 @@ internal static class MySqlCases
         GuildFollowupCases.Run(cfg,new CharStore(cfg,log,output),log,output,check);
         DecemberAuditCases.Persistence(cfg,new CharStore(cfg,log,output),log,output,check);
         await UpstreamDispatchCases.Run(cfg,new CharStore(cfg,log,output),log,output,check);
+        await GmAmplificationCases.Run(cfg,new CharStore(cfg,log,output),log,output,check);
     }
 }

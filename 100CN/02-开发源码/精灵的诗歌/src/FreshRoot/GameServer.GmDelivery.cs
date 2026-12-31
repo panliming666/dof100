@@ -96,13 +96,16 @@ public sealed partial class GameServer
             if(op!="full-mail")throw new InvalidDataException("未知发放操作。");
             int? only=args.TryGetProperty("target",out var target)?target.GetInt32():null;
             if(only!=null&&!plan.Recipients.Any(r=>r.Id==only))throw new InvalidDataException("没有该收件人。");
-            foreach(var recipient in PreflightDelivery(plan,only,_store.FindCharacter))
+            var pending=PreflightDelivery(plan,only,_store.FindCharacter);
+            var craft=pending.Length>0 && (plan.Attribute!=0||plan.Level!=0)
+                ? CharStore.GmGiftCraft(plan.Item,plan.Attribute,plan.Level) : null;
+            foreach(var recipient in pending)
             {
                 // 预检之后仍重查实际收件角色；此前已提交的回执不回滚。
                 ValidateDeliveryQuantity(plan,CurrentDeliveryRecipient(recipient,_store.FindCharacter));
                 ulong next=st.NextId;
                 var mail=QueueAuctionMail(st,recipient.Id,recipient.Account,"GM",plan.Title,$"GM 发放 #{plan.Item} × {plan.Count}。",plan.Gold,0,[(plan.Item,plan.Count)]);
-                if(plan.Attribute!=0||plan.Level!=0)mail.Items[0].GmGear=new(plan.Item,plan.Attribute,Upgrade:plan.Level);
+                mail.Items[0].GmGear=craft;
                 plan.Sent.Add(recipient.Id,mail.Id);
                 if(!SaveAuctionState(st))
                 {

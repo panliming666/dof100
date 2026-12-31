@@ -30,7 +30,7 @@ public sealed partial class CharStore
             var rule=PurgatoryOptions.Find(id);
             int link=AmalgamationCN.Group(gear.Fusion?.Item??0);
             bool ozma=EpicChoiceCN.OzmaOption(OzmaChange.Basic((uint)id),true)!=null;
-            return new{slot,item=id,level=gear.Upgrade,attribute=gear.Type,gear.Forge,weapon=WornSlotForEquipment(id)==11,
+            return new{slot,item=id,level=gear.Upgrade,attribute=entry.GetProperty("attribute").GetInt32(),gear.Forge,weapon=WornSlotForEquipment(id)==11,
                 remodel=RemodelCN.CanRemodel(id),myth=gear.Fusion==null&&!ozma?PanelRolls(id):[],values=PanelBytes(gear.Myth),
                 ability=marks.GetValueOrDefault(slot)?.Packed??0,family=rule?.Type.ToString(),
                 choices=rule==null?[]:Enumerable.Range(1,255).Where(n=>rule.Valid((uint)n)).Select(n=>new{id=n,best=(int)rule.Master((uint)n)}).ToArray(),
@@ -54,9 +54,9 @@ public sealed partial class CharStore
             case "enhance":
                 bool remodel=RemodelCN.CanRemodel(item);
                 int level=edit.Number("level",0,remodel?RemodelCN.Limit:31);
-                int type=edit.Number("type",0,remodel?0:4);
+                int type=SwapGmCraftAttribute(edit.Number("type",0,remodel?0:4));
                 var forge=(byte)edit.Number("forge",0,!remodel&&WornSlotForEquipment(item)==11?8:0);
-                gear=gear with{Upgrade=level,Type=type,Value=type==gear.Type?gear.Value:0,Forge=forge};
+                gear=gear with{Upgrade=level,Type=type,Value=GmAmplificationValue(item,type,gear),Forge=forge};
                 break;
             case "ability":
                 var rule=PurgatoryOptions.Find(item);
