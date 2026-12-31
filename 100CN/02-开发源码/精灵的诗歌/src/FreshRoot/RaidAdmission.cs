@@ -35,6 +35,15 @@ internal sealed partial class RaidAdmission
         new(RaidPath.FiendWarSolo,CosmoFiendWarRun.EntryCostItem,1)
     };
 
+    internal static long PriceFor(RaidPath path) => Prices.Single(p=>(p.Paths & path)!=0).Item;
+
+    internal RaidAdmission? Restrict(RaidPath path)
+    {
+        if (Paid!=0 || (Paths & path)==RaidPath.None) return null;
+        Paths &= path;
+        return this;
+    }
+
     internal sealed record Receipt(CharRow[] Rows,int[] Slots,long Item);
     internal readonly (int Id,string Owner)[] Members;
     internal RaidPath Paths { get; private set; }
@@ -216,14 +225,16 @@ public sealed partial class GameServer
     {
         if (party.Any(p=>!CurrentPlayer(p) || p.Phase!="Town" || p.SpecialRunKind!=0 ||
             p.Ozma!=null || p.Sirocco!=null || p.Prey!=null || p.CosmoFiend!=null)) return null;
-        return RaidAdmission.Prepare(party.Select(p=>p.Selected).ToArray(),sirocco,now);
+        var admission=RaidAdmission.Prepare(party.Select(p=>p.Selected).ToArray(),sirocco,now);
+        return party.FirstOrDefault()?.Anton?.Options is {} mode ? admission?.Restrict(mode.Path) : admission;
     }
 
     private RaidAdmission? PrepareClassicRaid(GameSession[] party,byte kind,DateTimeOffset now)
     {
         if (party.Any(p=>!CurrentPlayer(p) || p.Phase!="Town" || p.SpecialRunKind!=0 ||
             p.Ozma!=null || p.Sirocco!=null || p.Prey!=null || p.CosmoFiend!=null)) return null;
-        return RaidAdmission.ForRaid(party.Select(p=>p.Selected).ToArray(),kind,now);
+        var admission=RaidAdmission.ForRaid(party.Select(p=>p.Selected).ToArray(),kind,now);
+        return party.FirstOrDefault()?.Anton?.Options is {} mode ? admission?.Restrict(mode.Path) : admission;
     }
 
     private async Task<bool> PaySelectedRaidAsync(GameSession s,uint dungeon)

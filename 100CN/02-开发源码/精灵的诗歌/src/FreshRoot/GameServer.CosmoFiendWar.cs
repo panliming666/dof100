@@ -56,9 +56,9 @@ public sealed partial class GameServer
             }
             _log.Write($"DIAG cosmofiend-start-accepted party={s.PartyId} raid={run.Id} members={party.Length} expires={run.ExpiresAt:o}");
             await PublishUnpaidRaidStartAsync(s,party,admission,ackOp,async p=>{
-                long left=RaidAdmission.CountFor(p.Selected,12);
+                long left=RaidAdmission.CountFor(p.Selected,12,p.Anton?.Options?.Ticket??0);
                 await SendAsync(p.Stream, p, 0, 585, CosmoFiendWarRun.CostPacket((ushort)p.Selected.Id, true, left), "cosmofiend-start-cost599");
-                await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "cosmofiend-start-prepare595");
+                if (ackOp!=658) await SendAsync(p.Stream,p,0,581, Array.Empty<byte>(), "cosmofiend-start-prepare595");
                 await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "cosmofiend-start-timer597");
                 await SendDungeonCountsAsync(p.Stream, p);
             });

@@ -46,7 +46,8 @@ public sealed partial class GameServer
 
     private (AntonRaid, CharRow)[] ChannelRaidsFor(GameSession s)
         => _online.Values
-            .Where(o => o.GamePort == s.GamePort && o.Anton != null && o.Selected != null && o.Anton.CharacterId==o.Selected.Id)
+            .Where(o => o.GamePort == s.GamePort && o.Anton != null && o.Selected != null && o.Anton.CharacterId==o.Selected.Id &&
+                (o.Anton.Options?.Single!=1 || o==s))
             .Select(o => (o.Anton!, o.Selected!))
             .ToArray();
 
@@ -246,12 +247,18 @@ public sealed partial class GameServer
                         if(s.Anton!=null&&(s.Anton.CharacterId!=s.Selected.Id||s.Anton.State!=AntonState.Recruiting))throw new InvalidOperationException("Already in an active raid");
                         string title = ReadAntonStr(body, ref off);
                         // 02E2A9B3..02E2AA03 新版另送四个选项，保留旧版无尾段的入口。
-                        if (body.Length - off is not (0 or 4)) throw new InvalidDataException("Invalid raid options");
+                        var options=IsModernRaidChannel(s) && off<body.Length
+                            ? RaidOptions.Parse(LoginChannelType(s),raidType,body.AsSpan(off)) : null;
+                        if (options==null && body.Length-off is not (0 or 4)) throw new InvalidDataException("Invalid raid options");
+                        if (s.Anton!=null && (s.Anton.Options!=options || s.Anton.RaidType!=raidType))
+                            throw new InvalidOperationException("Leave the current raid before changing mode");
+                        if(options?.Single==1 && s.PartyId!=0 && _parties.Members(s.PartyId).Count>1)
+                            throw new InvalidOperationException("Single raid requires an individual roster");
                         if (string.IsNullOrWhiteSpace(title)) title = DefaultRaidTitle(s);
                         var raid = s.Anton ?? new AntonRaid
                         {
                             Id = ((uint)ChannelOp1For(s)[9] << 24) | ((uint)ChannelOp1For(s)[7] << 16) | ((uint)s.Selected.Id & 0xFFFFu),
-                            RaidType = raidType,
+                            RaidType = raidType, Options = options,
                             CharacterId = s.Selected.Id,
                             Title = title,
                             ReturnTown = (int)s.Town,
@@ -262,13 +269,12 @@ public sealed partial class GameServer
                         s.Anton = raid;
                         s.RaidWaiting=false;
                         s.AntonVisitToken = Guid.Empty;
-                        _log.Write($"DIAG raid-create char={s.Selected.Id} port={s.GamePort} raidType={raidType} raid={raid.Id} title={title}");
+                        _log.Write($"DIAG raid-create char={s.Selected.Id} port={s.GamePort} raidType={raidType} raid={raid.Id} mode={options?.Path} channel={LoginChannelType(s)}");
                         var ack = new List<byte>();
                         Wire.PutU32(ack, raid.Id);
                         // ACK656 opens the raid UI immediately. Populate its directory and roster first.
-                        var dir = AntonPackets.Directory(ChannelRaidsFor(s));
                         foreach (var peer in _online.Values.Where(o => o.GamePort == s.GamePort && o.Stream != null))
-                            await SendToSessionAsync(peer, 0, 577, dir, "raid-list577");
+                            await SendToSessionAsync(peer, 0, 577, AntonPackets.Directory(ChannelRaidsFor(peer)), "raid-list577");
                         await SyncRecruitingRaidPartyAsync(s);
                         await SendAsync(stream, s, 1, 656, Packets.Ack(ack.ToArray()), "anton-ack656");
                     }
@@ -289,6 +295,7 @@ public sealed partial class GameServer
                     if (IsModernRaidChannel(s))
                     {
                         AntonRequire(s);
+                        if (await StartSecondStageAsync(s)) return;
                         if (s.Anton.CharacterId != s.Selected.Id || s.Anton.State != AntonState.Recruiting ||
                             s.SpecialRunKind != 0 || s.Sirocco != null || s.Ozma != null || s.Prey != null || s.CosmoFiend != null)
                             throw new InvalidOperationException("Raid start requires an idle recruiting leader");
@@ -324,6 +331,7 @@ public sealed partial class GameServer
                         await SendToSessionAsync(peer,0,579,RaidWaitingPacket(s),"raid-waiting579");
                     break;
                 case 660: // REJOIN_RAID: U32 raidId
+                    if(s.Anton==null && body.Length==4)await RestoreRaidAsync(s,BitConverter.ToUInt32(body));
                     if (body.Length < 4 || s.Anton == null || BitConverter.ToUInt32(body, 0) != s.Anton.Id)
                         throw new InvalidOperationException("Raid rejoin identity mismatch");
                     s.Anton.DisconnectedAt = 0;
@@ -341,6 +349,7 @@ public sealed partial class GameServer
                             10=>s.Sirocco?.TimerPacket(clock),12=>s.CosmoFiend?.TimerPacket(clock),_=>null
                         };
                         if(timer!=null)await SendAsync(stream,s,0,583,timer,"raid-rejoin-timer583");
+                        await PublishRaidBoardAsync(s,true);
                     }
                     break;
                 case 661: // RAID_MANAGER_WORK: U32 action + U32 charId + U32 partyIdx
@@ -372,12 +381,11 @@ public sealed partial class GameServer
                         await SendAsync(stream, s, 1, 662, Packets.Ack(), "anton-ack662");
                         await AntonProjectAsync(stream, s);
                         var updated = AntonPackets.Modify(s.Anton,s.Selected,2);
-                        var directory = AntonPackets.Directory(ChannelRaidsFor(s));
                         foreach (var peer in _online.Values.Where(p=>p.GamePort==s.GamePort && p.Stream!=null))
                         {
                             if (peer!=s && peer.Anton==s.Anton)
                                 await SendToSessionAsync(peer,0,578,updated,"raid-title578");
-                            await SendToSessionAsync(peer,0,577,directory,"raid-title-directory577");
+                            await SendToSessionAsync(peer,0,577,AntonPackets.Directory(ChannelRaidsFor(peer)),"raid-title-directory577");
                         }
                     }
                     break;

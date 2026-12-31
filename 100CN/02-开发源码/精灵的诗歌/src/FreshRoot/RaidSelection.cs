@@ -67,6 +67,11 @@ public sealed partial class GameServer
             if (row.Level<minimum) return $"{who}需要达到 {minimum} 级才能开始攻坚。";
             if (week>=weekCap) return $"{who}的本周攻坚次数已用完（{week}/{weekCap}）。";
             if (day>=dayCap) return $"{who}的今日攻坚次数已用完（{day}/{dayCap}）。";
+            if (s.Anton?.Options is {} mode && !GmPanelRates.FreeTickets && RaidAdmission.CountFor(row,kind,mode.Ticket)==0)
+            {
+                string name=mode.Hard==1 ? "困难" : mode.Single==1 ? "引导/小队" : "普通";
+                return $"{who}缺少{name}模式的可用门票，请核对模式、打开对应礼盒并检查门票锁定状态。";
+            }
             if (!GmPanelRates.FreeTickets && RaidAdmission.CountFor(row,kind)==0)
                 return $"{who}没有可用的攻坚门票，请先打开门票礼盒并检查背包锁定状态。";
         }

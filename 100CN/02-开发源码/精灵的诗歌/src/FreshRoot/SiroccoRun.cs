@@ -83,7 +83,9 @@ public sealed partial class SiroccoRun
     public bool MarkCleared(uint id, DateTimeOffset now)
     {
         if (Admission!=null && (Admission.Paid==0 || !Admission.Allows(id))) return false;
-        if (!CanEnter(id,now) || !Cleared.Add(id)) return false;
+        if (!CanEnter(id,now)) return false;
+        CommitRank(id);
+        if (!Cleared.Add(id)) return false;
         CoinsUsed = 0;
         if (Phase == 1 && FirstCleared(id))
         {

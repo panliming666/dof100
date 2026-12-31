@@ -13,6 +13,23 @@ public sealed partial class SiroccoRun
     private uint FirstGate => HardDoors ? 100000343u : 100000231u;
     internal bool IsGate(uint id) => SoloDoors && id>=FirstGate && id<FirstGate+4;
     internal bool MatchGate(uint id,uint map) => IsGate(id) && SpecialDungeons.Find(id)?.Boss==map;
+    private readonly uint[] _ranks=[1,2,3,4];
+    private uint[] Ranks(uint id)
+    {
+        var order=(uint[])_ranks.Clone();
+        if (!HardDoors && IsGate(id) && !Cleared.Contains(id))
+        {
+            int next=Array.IndexOf(order,1u+(uint)Cleared.Count(IsGate));
+            int chosen=(int)(id-FirstGate);
+            if(next>=0) (order[chosen],order[next])=(order[next],order[chosen]);
+        }
+        return order;
+    }
+
+    internal void CommitRank(uint id)
+    {
+        if (IsGate(id)) Ranks(id).CopyTo(_ranks,0);
+    }
     private uint _soloMap;
     private DateTimeOffset _visit,_gateDue,_supportEnd;
     private bool _gateAnswered, _supportSpent;
@@ -68,8 +85,8 @@ public sealed partial class SiroccoRun
             key!=203+id-FirstGate || value!=1) return false;
         if (_gateAnswered && now<_gateDue) return true;
         // 每个门将自己的 proc.act 在 HP<=1 发 203..206，只有当前门可上报。
-        // 本人按 1、2、3、4 依次击败，顺序错则用原生 202 复原当前门。
-        for (uint prior=FirstGate;prior<id;prior++)
+        // 普通单人按选择顺序预览，通关才固定。困难仍使用固定顺位。
+        for (uint prior=FirstGate;HardDoors && prior<id;prior++)
             if (!Cleared.Contains(prior)) reset=true;
         if (now>=_gateDue) reset=true;
         _gateAnswered=!reset;
@@ -81,7 +98,8 @@ public sealed partial class SiroccoRun
         // etc_1.act、etc_2.act 要求四个标记都为 1 才能退出等待。
         // 只解除本次已打至 1 HP 的门将，先前或后续地图仍由各自的击杀记录推进。
         uint met=_gateAnswered?1u:0u;
-        return [(201,0),(232,1),(233,2),(234,3),(235,4),
+        var order=Ranks(_soloMap);
+        return [(201,0),(232,order[0]),(233,order[1]),(234,order[2]),(235,order[3]),
             (203,met),(204,met),(205,met),(206,met),(202,reset?1u:0u)];
     }
 
@@ -172,7 +190,7 @@ public sealed partial class GameServer
         bool gate=run.IsGate(s.DungeonId);
         var fields=gate?run.GateSymbols():run.MirrorSymbols(s.DungeonId,s.MapId,now);
         await SendToSessionAsync(s,0,570,RaidSymbols(fields),"sirocco-solo570");
-        await SendToSessionAsync(s,0,572,RaidStates(run.SoloFloorStates()),"sirocco-solo572");
+        await SendToSessionAsync(s,0,572,PhaseStates(s,run.SoloFloorStates()),"sirocco-solo572");
         if (gate) await SendToSessionAsync(s,0,583,RaidCountdown(7,99999,run.GateEnd,now),"sirocco-gate583");
         else await PublishDawnAsync(s,run,now,true);
     }
@@ -181,7 +199,9 @@ public sealed partial class GameServer
     {
         if (s.Sirocco is not {SoloDoors:true} run ||
             !run.GateReport(s.DungeonId,s.MapId,s.DungeonEnteredAt,key,value,now,out bool reset)) return false;
-        await SendToSessionAsync(s,0,570,RaidSymbols(run.GateSymbols(reset)),"sirocco-gate-release570");
+        var report=reset ? run.GateSymbols(true) : new uint[]{203,204,205,206}
+            .OrderBy(k=>k==key).Select(k=>(k,1u)).ToArray();
+        await SendToSessionAsync(s,0,570,RaidSymbols(report),"sirocco-gate-release570");
         if (reset) {
             await ActivityFeedbackAsync(s.Stream!,s,now>=run.GateEnd ? "本门 300 秒已到，请撤退重试。" :
                 "请按门将出现的灵魂数量，从一到四依次攻破四扇门。");
@@ -194,7 +214,7 @@ public sealed partial class GameServer
         if (!run.SoloDoors || run.Finished || !SoloRaidMember(s,run.Admission)) return;
         await StopSiroccoSignalsAsync(s,run,now);
         if (run.InBreak) await SendToSessionAsync(s,0,574,[(byte)AntonState.Fighting,1],"sirocco-stage574");
-        await SendToSessionAsync(s,0,572,RaidStates(run.SoloFloorStates()),"sirocco-solo-clear572");
+        await SendToSessionAsync(s,0,572,PhaseStates(s,run.SoloFloorStates()),"sirocco-solo-clear572");
     }
 
     private async Task CheckSiroccoSupportAsync(GameSession s,DateTimeOffset now)

@@ -121,6 +121,22 @@ internal static class RaidRegressionPackets
             check(Reply(repeat,660,1) && BitConverter.ToUInt32(repeated,5)==BitConverter.ToUInt32(clock,5) &&
                 BitConverter.ToUInt32(repeated,9)<=remaining && admission.Paid==0 && s.Selected==row,
                 name+" C660 repeat preserves timer deadline, original inventory, and unpaid admission");
+            typeof(RaidAdmission).GetProperty("Paid",Flags)!.SetValue(admission,sirocco?10316036L:490021188L);
+            if(sirocco)
+            {
+                s.Sirocco!.InBreak=true;
+                s.Sirocco.BreakEndsAt=DateTimeOffset.UtcNow.AddMinutes(4);
+                typeof(SiroccoRun).GetProperty("FirstExit",Flags)!.SetValue(s.Sirocco,100000246u);
+            }
+            else
+            {
+                s.Ozma!.InBreak=true;
+                s.Ozma.BreakEndsAt=DateTimeOffset.UtcNow.AddMinutes(4);
+                typeof(OzmaRun).GetProperty("FirstExit",Flags)!.SetValue(s.Ozma,100000607u);
+            }
+            var second=Send(658,[]);
+            check(Reply(second,658,1) && second.Any(p=>p.Op==572 && p.Body[0]==1) &&
+                s.Anton.Phase==1 && Reply(Send(658,[]),658,0),name+" paid break starts phase two once");
             online.TryRemove(row.Id,out _);
         }
         // PrepareEntryData runs asynchronously. The unique temporary logs are

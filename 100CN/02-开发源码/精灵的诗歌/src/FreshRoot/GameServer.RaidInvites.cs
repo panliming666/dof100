@@ -13,7 +13,7 @@ public sealed partial class GameServer {
   long ticket=IsSpecialChannel(s,115)?CosmoFiendWarRun.EntryCostItem:IsSpecialChannel(s,114)?PreyRun.EntryCostItem:IsSpecialChannel(s,113)?SiroccoDungeons.EntryCostItem:OzmaRun.EntryCostItem;
   var rows=RaidSessions(s);var b=new List<byte>();Wire.PutU32(b,(uint)rows.Length);
   foreach(var member in rows){Wire.PutU16(b,(ushort)member.Selected.Id);b.Add(s.Anton.State==AntonState.Recruiting?(byte)0:(byte)1);Wire.PutU16(b,(ushort)Math.Clamp(CharStore.RaidTicket(ticket)
-       ? RaidAdmission.CountFor(member.Selected,RaidAdmission.KindOf(ticket),ActiveAdmission(member)?.Paid??0)
+       ? RaidAdmission.CountFor(member.Selected,RaidAdmission.KindOf(ticket),s.Anton.Options?.Ticket??ActiveAdmission(member)?.Paid??0)
        : CharStore.GetInventory(member.Selected).Where(i=>i.ItemId==ticket).Sum(i=>i.Count),0,ushort.MaxValue));}
   return b.ToArray();
  }
@@ -48,7 +48,7 @@ public sealed partial class GameServer {
    foreach(var key in _raidInvites.Where(x=>x.Value.Raid==raid).Select(x=>x.Key).ToArray())_raidInvites.Remove(key);
    foreach(var peer in _online.Values.Where(p=>p.GamePort==s.GamePort&&p.Stream!=null)){
     if(peer.Anton==raid)await AntonProjectAsync(peer.Stream,peer,create:true);
-    await SendToSessionAsync(peer,0,577,AntonPackets.Directory(ChannelRaidsFor(s)),"raid-left-directory577");
+    await SendToSessionAsync(peer,0,577,AntonPackets.Directory(ChannelRaidsFor(peer)),"raid-left-directory577");
    }
   }finally{_partyGate.Release();}
  }
@@ -60,7 +60,7 @@ public sealed partial class GameServer {
    if(body.Length!=13||body[2]!=10||!CurrentPlayer(from)||from.Phase!="Town"||!IsModernRaidChannel(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||!CurrentPlayer(to)||from==to||!SharesTown(from,to)||from.Account==to.Account){await Deny();return;}
    bool application=from.Anton==null&&to.Anton!=null;
    var raid=application?to.Anton:from.Anton;
-   if(raid==null||raid.State!=AntonState.Recruiting){await Deny();return;}
+   if(raid==null||raid.Options?.Single==1||raid.State!=AntonState.Recruiting){await Deny();return;}
    if(application){if(!_online.TryGetValue(raid.CharacterId,out to)||!CurrentPlayer(to)||!SharesTown(from,to)||to.Anton!=raid||from.PartyId!=0){await Deny();return;}}
    else if(from.Selected.Id!=raid.CharacterId||to.Anton!=null||to.PartyId!=0){await Deny();return;}
    if(RaidRoster(application?to:from).Length>=RaidCapacity(from)){await Deny();return;}

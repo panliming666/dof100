@@ -36,9 +36,9 @@ public sealed partial class GameServer {
    }
    _log.Write($"DIAG ozma-start-accepted party={s.PartyId} raid={run.Id} members={party.Length} phase=1 expires={run.ExpiresAt:o}");
    await PublishUnpaidRaidStartAsync(s,party,admission,ackOp,async p=>{
-    long left = RaidAdmission.CountTickets(p.Selected,false);
+    long left = RaidAdmission.CountTickets(p.Selected,false,p.Anton?.Options?.Ticket??0);
     await SendAsync(p.Stream, p, 0, 585, OzmaRun.CostPacket((ushort)p.Selected.Id, true, left), "ozma-start-cost599");
-    await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "ozma-start-prepare595");
+    if (ackOp!=658) await SendAsync(p.Stream,p,0,581, Array.Empty<byte>(), "ozma-start-prepare595");
     await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "ozma-start-timer597");
     await PublishSanityAsync(run,p);
     await SendDungeonCountsAsync(p.Stream, p);

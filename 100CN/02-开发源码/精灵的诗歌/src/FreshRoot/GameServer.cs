@@ -802,6 +802,7 @@ public sealed partial class GameServer
         await PublishWatcherBalanceAsync(stream,s,"select-2086");
         await SendDevilStatusAsync(stream,s);
         await SelectMailboxAlarmAsync(stream,s);
+        await SendTrophiesAsync(s);
         await SendDungeonCountsAsync(stream,s);
         // ENTER_SELECT_DUNGEON is acknowledged only in response to C15.
 		await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "select-fatigue36");
@@ -2677,6 +2678,8 @@ public sealed partial class GameServer
         case 874: await HandleOzmaChangeAsync(stream,s,body);break;
         case 1902: await HandleOzmaPatternsAsync(stream,s,body);break;
         case 1903: await HandleOzmaCompoundAsync(stream,s,body);break;
+        case 1737: await BuyTrophyAsync(s,body);break;
+        case 1634: await RaidMarkerAsync(s,body); break;
         case 1901: await HandleBidAsync(stream,s,body);break;
         case 17 when LocalBid(s,body,out int offerRaid):
             await HandleBidAsync(stream,s,body,offerRaid);break;
@@ -3374,6 +3377,7 @@ public sealed partial class GameServer
                 await TownBurstAsync(stream, s, entering:true);
                 await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "channel-reconnect-ready");
                 if(ExpeditionChannel(s)) await PublishExpeditionAsync(stream,s);
+                await RestoreRaidAsync(s);
                 // Reapply the saved quest snapshot after the client processes entry initialization.
                 s.EntryQuestSyncPending = true;
                 break;
@@ -4393,7 +4397,9 @@ public sealed partial class GameServer
             if (s.SpecialRunKind is 8 or 9 or 10 or 12 &&
                 ActiveAdmission(s)?.Allows(BitConverter.ToUInt32(body,0))!=true)
             {
+                _log.Write($"DIAG raid-denied char={s.Selected?.Id} dungeon={BitConverter.ToUInt32(body,0)} paths={ActiveAdmission(s)?.Paths}");
                 await SendAsync(stream,s,1,16,Packets.Fail(20),"raid-unrelated-map16");
+                await ActivityFeedbackAsync(stream,s,"所选地图与攻坚模式或当前阶段不符，请检查战况表。");
                 break;
             }
             // Expedition entries originate from a live map point in C1858. A generic

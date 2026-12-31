@@ -76,7 +76,7 @@ public sealed partial class GameServer {
    if (op==39 && s.Phase=="Town") return true;
   }
   if (_specialDispatch.Value!=s && op==1546 && s.SpecialRunKind==12)
-   return await SoloPlanetReportAsync(s,body);
+   return await SoloPlanetReportAsync(s,remote,body);
   if (_specialDispatch.Value!=s && op==39 && s.SpecialRunKind is 10 or 12 && WaitForSoloBossScript(s,body)) return true;
   if(_specialDispatch.Value!=s&&s.SpecialRunKind==6&&s.Oculus?.Completed==true&&op is 42 or 72 or 1735)return await FinishOculusPartyAsync(stream,s,remote,op,body);
 
@@ -214,7 +214,7 @@ public sealed partial class GameServer {
       await SpecialConnectionStepAsync(member,()=>SendAsync(member.Stream,member,1,72,new byte[]{1,1,selected},"raid-cleared-ack72"));
    }
    bool clearRun=clearedReturn&&((s.SpecialRunKind==5&&s.Evildom?.Completed==true)||(s.SpecialRunKind==8&&s.Ozma?.Finished==true)||(s.SpecialRunKind==9&&s.Prey?.Finished==true)||(s.SpecialRunKind==10&&s.Sirocco?.Finished==true)||(s.SpecialRunKind==12&&s.CosmoFiend?.Finished==true)||(s.SpecialRunKind==7&&s.Exile?.Phase==ExileRun.PhaseCompleted)||(s.SpecialRunKind==11&&s.BlackCrow!=null));
-   var auction=clearRun && party.Length==1 ? CollectLots(s) : null;
+   var auction=clearRun ? CollectLots(party) : null;
    if(!clearRun&&s.SpecialRunKind==11&&s.BlackCrow!=null&&s.MapId!=0){
     s.BlackCrow.LastMapId=s.MapId;
     foreach(var kv in s.KilledByMap)s.BlackCrow.SavedKills[kv.Key]=new HashSet<uint>(kv.Value);
@@ -238,11 +238,15 @@ public sealed partial class GameServer {
     if(p.SpecialRunKind==11&&p.PartyId!=0)await SendToSessionAsync(p,0,9,NativePartyInfo(p,refresh:true),"blackcrow-return-party9");
     p.DungeonId=0;p.MapId=0;p.AutoCardDue=default;p.PlayerDead=false;p.SettlementStarted=p.SettlementPublished=false;if(p.SpecialRunKind==7&&p.Exile!=null){p.Exile.ActiveDungeon=0;p.Exile.ActiveBattle=Guid.Empty;}
     if(!clearRun && p.SpecialRunKind==8)await CampSanityAsync(p,arriving:true);
-    if(!clearRun)await SendSpecialRunningAsync(p.Stream,p);
+    if(!clearRun){
+     await SendSpecialRunningAsync(p.Stream,p);
+     if(ActiveAdmission(p)!=null)await PublishRaidBoardAsync(p,false);
+    }
     await SendDungeonCountsAsync(p.Stream,p);
    });
    if(clearRun)foreach(var p in party){bool wasBc=p.SpecialRunKind==11;p.SpecialRunPartyId=0;p.SpecialRunKind=0;p.SpecialRunMembers=0;p.Evildom=null;p.Oculus=null;p.Ozma=null;p.Prey=null;p.Sirocco=null;p.CosmoFiend=null;p.Exile=null;p.BlackCrow=null;if(wasBc)await SpecialConnectionStepAsync(p,()=>SendAsync(p.Stream,p,0,2002,BuildBlackCrowState2002(5,2),"blackcrow-state2002-clear"));}
-   if(auction!=null)await OpenAuctionAsync(s,auction);
+   if(clearRun)foreach(var member in party)await SendTrophiesAsync(member);
+   if(auction!=null)await OpenAuctionAsync(auction);
    _log.Write($"DIAG special-retreat waiting-room party={s.PartyId} members={party.Length} clearRun={clearRun}");return true;
   }finally{try{await RefreshSpecialConnectionsAsync(s.PartyId);}finally{_partyGate.Release();}}
  }

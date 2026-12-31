@@ -47,7 +47,7 @@ public sealed partial class SiroccoRun
                 return (id-start) switch
                 {
                     0 => true,
-                    >=4 and <=7 => Cleared.Contains(start),
+                    >=4 and <=7 => Cleared.Contains(start) && !Cleared.Contains(start+7),
                     8 or 10 => !right && Cleared.Contains(start+7),
                     9 or 11 => !left && Cleared.Contains(start+7),
                     12 or 14 => Cleared.Contains(start+10),
@@ -59,7 +59,7 @@ public sealed partial class SiroccoRun
             uint gate=hard ? 100000343u : 100000231u;
             if (id<gate+4) return true;
             if (!All(gate,gate+1,gate+2,gate+3)) return false;
-            if (id<gate+8) return true;
+            if (id<gate+8) return !Cleared.Contains(gate+7);
             if (!Cleared.Contains(gate+7)) return false;
             if (id<gate+12) return true;
             return hard ? All(100000353,100000354) : All(100000239,100000240);
@@ -71,7 +71,7 @@ public sealed partial class SiroccoRun
             return (id-start) switch
             {
                 0 => true,
-                4 or 6 => Cleared.Contains(start),
+                4 or 6 => Cleared.Contains(start) && !Cleared.Contains(start+6),
                 11 or 12 => Cleared.Contains(start+6),
                 13 => Cleared.Contains(start+11),
                 8 => Cleared.Contains(start+13), // Luoxi releases the true coffin.
@@ -81,7 +81,7 @@ public sealed partial class SiroccoRun
         uint baseId=id<100000359 ? 100000261u : 100000359u;
         if (id<baseId+4) return true;
         if (!All(baseId,baseId+1,baseId+2,baseId+3)) return false;
-        return id<baseId+8 || All(baseId+6,baseId+7);
+        return (id>=baseId+8)==All(baseId+6,baseId+7);
     }
 }
 

@@ -33,9 +33,19 @@ public static class AntonPackets
     }
 
     // One raid member (used by the directory Object and the Modify create body).
-    private static void Member(List<byte> w, CharRow row, uint raidId)
+    private static void Member(List<byte> w, CharRow row, uint raidId, bool modern=false)
     {
         Wire.PutU16(w, (ushort)row.Id);
+        if(modern)
+        {
+            w.Add(0);
+            PutStr(w,row.Name,31);
+            w.Add((byte)row.Job);w.Add((byte)CharStore.GetGrowType(row));
+            w.Add(1);w.Add(0);Wire.PutU32(w,0);
+            w.Add(255);w.Add(0);w.Add((byte)row.Level);
+            Z(w,16);Wire.PutU16(w,ushort.MaxValue);Z(w,34);
+            return;
+        }
         w.Add(1);
         PutStr(w, row.Name, 30);
         w.Add((byte)row.Job);
@@ -75,19 +85,24 @@ public static class AntonPackets
         PutStr(w, raid.Title, 80);
         w.Add(raid.RaidType);
         w.Add((byte)raid.State);
-        w.Add((byte)raid.Phase);
+        w.Add(raid.Options!=null && raid.State==AntonState.Recruiting ? (byte)255 : (byte)raid.Phase);
         Wire.PutU32(w, 0);
-        Z(w, 8);
-        w.Add(7);
-        Z(w, 2);
-        Member(w, row, raid.Id);
+        if (raid.Options is {} mode)
+        {
+            w.Add(mode.Single); w.Add(mode.Hard); w.Add(mode.SubMode);
+            Z(w,3);
+            Wire.PutU16(w,mode.Filter);
+            Wire.PutU32(w,0);
+        }
+        else { Z(w,8); w.Add(7); Z(w,2); }
+        Member(w, row, raid.Id,raid.Options!=null);
     }
 
     // 本版 02A4E7E0，名单跟在详情之后或单独返回。两个入口共用相同的成员布局。
     private static void Members(List<byte> w, AntonRaid raid, IReadOnlyList<CharRow> members)
     {
         w.Add(checked((byte)members.Count));
-        foreach (var member in members) Member(w, member, raid.Id);
+        foreach (var member in members) Member(w, member, raid.Id,raid.Options!=null);
     }
 
     // 38.9.12.0, C1353, 02FF0D20. 0 = 团资料，1 = 名单，2 = 两者。

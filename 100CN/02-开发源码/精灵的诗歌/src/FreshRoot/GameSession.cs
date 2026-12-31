@@ -8,6 +8,8 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    internal int TrophyActor;
+    internal (string Id,uint Sku)[] TrophyRows=[];
     internal readonly string LogId=Guid.NewGuid().ToString("N");
     internal ushort CharacterOrderSequence;
     internal CharacterOrderReplay? CharacterOrderReplay;

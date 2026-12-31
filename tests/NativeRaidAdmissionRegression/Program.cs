@@ -99,6 +99,7 @@ Check(RaidAdmission.Prepare([usedHard],true,now)==null,
 Check(RaidAdmission.Prepare([usedHard],true,now.AddDays(7))?.Allows(100000343)==true,
     "old hard receipt expires at a real later weekly bucket");
 
+RaidModes.Run(now, Check);
 RaidRegressionFixture.TimerContracts(now,Check);
 RaidRegressionPackets.Run(Check);
 Console.WriteLine($"Native raid admission: {checks} assertions passed (actual pure ticket/admission/selection/timer and bounded synthetic wire handlers; no database or client).");

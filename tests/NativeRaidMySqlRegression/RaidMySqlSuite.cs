@@ -36,6 +36,14 @@ internal sealed class RaidMySqlSuite
         table=new ChannelTable(ChannelTable.DefaultScript()+"""
         
         [server]
+        114
+        1 `普雷` 50 `[prey]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`
+        [/server]
+        [server]
+        115
+        1 `漩涡` 45 `[fiendwar]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`
+        [/server]
+        [server]
         109
         1 `奥兹玛` 76 `[ozma]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`
         [/server]
@@ -166,7 +174,12 @@ internal sealed class RaidMySqlSuite
     {
         var leader=people[0];
         var before=Snapshot(people);
-        var create=Send(people,leader,656,new byte[5]);
+        byte single=mode.Ticket is 10316916 or 490021190 ? (byte)1 : (byte)0;
+        byte hard=mode.Ticket==490018323 ? (byte)1 : (byte)0;
+        var create=Send(people,leader,656,[(byte)(mode.Sirocco?6:7),1,0,0,0,49,single,hard,0,7]);
+        var header=Of(create,leader).First(f=>f.Op==578).Body;
+        check(header[19]==255 && header[24]==single && header[25]==hard && header[30]==7,
+            mode.Name+" native roster retains mode and filter");
         check(Reply(Of(create,leader),656,1) && leader.Anton is {State:AntonState.Recruiting} &&
             people.All(p=>ReferenceEquals(p.Anton,leader.Anton)) && Unchanged(people,before),
             mode.Name+" actual C656 recruits the real roster without changing persistent inventory");
@@ -177,6 +190,10 @@ internal sealed class RaidMySqlSuite
     {
         var leader=people[0];var before=Snapshot(people);
         var start=Send(people,leader,658,[]);
+        var frames=Of(start,leader);
+        check(frames.Single(f=>f.Op==658).Body.Length==16 && Has(frames,570) && Has(frames,572) &&
+            frames.Single(f=>f.Op==570).Body[0]==(mode.Sirocco?89:100) && Has(frames,1330) && frames.Last(f=>f.Op==574).Body is [2,0,..],
+            mode.Name+" start publishes native board and running state");
         check(Reply(Of(start,leader),658,1) && leader.Anton is {State:AntonState.Fighting} &&
             people.All(p=>p.SpecialRunKind==(mode.Sirocco?10:8) &&
                 ReferenceEquals(Pass(p),Pass(leader)) && p.SpecialRunPartyId==p.PartyId && p.PartyId!=0),
@@ -284,6 +301,22 @@ internal sealed class RaidMySqlSuite
                 entry=people.Select(p=>new{member=p.Selected!.Id,packets=Order(Of(entered,p)),timer=Has(Of(entered,p),583)}).ToArray(),
                 loads,resumes});
             Observe(false);
+            if(people.Length==1)
+            {
+                uint id=leader.Anton!.Id;
+                var pass=Pass(leader);
+                leader.Stream!.Dispose();leader.Stream=null;
+                ((Task)typeof(GameServer).GetMethod("ClearPartyOnDisconnectAsync",Flags)!.Invoke(game,[leader])!).GetAwaiter().GetResult();
+                var fresh=new GameSession{Account=leader.Account,Selected=leader.Selected,Authed=true,Phase="Town",
+                    Stream=new MemoryStream(),GamePort=leader.GamePort,Town=leader.Town,Area=leader.Area,Roster=leader.Roster};
+                people[0]=fresh;online[fresh.Selected!.Id]=fresh;
+                var invalid=Of(Send(people,fresh,660,BitConverter.GetBytes(id^1u)),fresh);
+                check(Reply(invalid,660,0) && fresh.Anton==null,mode.Name+" new connection rejects wrong raid");
+                var actual=Of(Send(people,fresh,660,BitConverter.GetBytes(id)),fresh);
+                check(Reply(actual,660,1) && Pass(fresh)==pass && Has(actual,572) && fresh.SpecialRunMembers==1 &&
+                    Unchanged(people,stillSame) && Deadline(Clock(actual))==Deadline(Clock(Of(start,leader))),
+                    mode.Name+" new connection restores paid group and preserves original deadline");
+            }
         }
         finally {Cleanup(people);}
     }
@@ -328,6 +361,95 @@ internal sealed class RaidMySqlSuite
         finally {Cleanup(people);}
     }
 
+    private void DualTicket(Mode normal)
+    {
+        var player=Role(normal,ticket:false);
+        GameSession[] people=[player];
+        try
+        {
+            player.Selected=WithTicket(WithTicket(player.Selected!,490018323,2),10316916,1);
+            var before=Snapshot(people);
+            Recruit(normal,people);
+            var denied=Of(Send(people,player,658,[]),player);
+            check(Reply(denied,658,0)&&!Has(denied,583)&&Unchanged(people,before),"test1 normal rejected before start");
+            Send(people,player,657,BitConverter.GetBytes((ushort)player.Selected.Id));
+            var hard=normal with {Ticket=490018323,Name="dual hard"};
+            Recruit(hard,people);Start(hard,people);
+            var marker=Of(Send(people,player,1634,new byte[16]),player);
+            check(Has(marker,1786),"C1634 marker broadcast");
+            var entry=Of(Send(people,player,16,Select(100000343)),player);
+            check(Reply(entry,16,1)&&TicketCount(player.Selected!,490018323)==1&&TicketCount(player.Selected!,10316916)==1,
+                "test1 only the selected hard ticket spent");
+        }
+        finally{Cleanup(people);}
+    }
+
+    private void Classic(Mode basis,bool prey,bool guide)
+    {
+        var player=Role(basis,ticket:false);GameSession[] people=[player];
+        try
+        {
+            long main=prey?10308560:10306760,alt=prey?10309342:10309054;
+            player.Selected=WithTicket(WithTicket(player.Selected!,main,2),alt,2);
+            player.GamePort=table.Endpoints.Single(e=>e.Def.Group==(prey?114u:115u)).Port;
+            string title=(prey?"Prey":"Fiend")+(guide?" guide":" normal");
+            var created=Of(Send(people,player,656,[(byte)(prey?3:2),1,0,0,0,49,(byte)(guide?1:0),0,0,7]),player);
+            check(Reply(created,656,1),title+" C656");
+            var start=Of(Send(people,player,658,[]),player);
+            check(Reply(start,658,1) && Has(start,(ushort)(prey?572:1515)),title+" board");
+            var list=Of(Send(people,player,15,[]),player).Single(f=>f.Class==0 && f.Op==5).Body;
+            var open=Enumerable.Range(0,BitConverter.ToUInt16(list,0)).Select(i=>BitConverter.ToUInt32(list,2+5*i)).ToArray();
+            check(open.Length>0&&open.All(x=>prey?(PreyRun.PathFor(x)==(guide?PreyRun.Route.Guide:PreyRun.Route.Raid)):
+                (guide?CosmoFiendWarRun.IsGuideMap(x):CosmoFiendWarRun.IsRaidMap(x))),title+" only selected maps");
+            var entry=Of(Send(people,player,16,Select(open[0])),player);
+            check(Reply(entry,16,1)&&TicketCount(player.Selected!,main)==(guide?2:1)&&TicketCount(player.Selected!,alt)==(guide?1:2),title+" debit");
+            var load=Of(Send(people,player,37,[]),player);
+            check(Reply(load,37,1)&&Has(load,30),title+" actual first room load");
+        }
+        finally{Cleanup(people);}
+    }
+
+    private void Trading(Mode basis)
+    {
+        var people=Party(basis);
+        try
+        {
+            var entries=people.Select((_,i)=>DateTimeOffset.UtcNow.AddSeconds(-i)).ToArray();
+            for(int i=0;i<people.Length;i++)
+            {
+                var row=store.GrantDungeonLoot(people[i].Selected!,"fixture-raid-currency",
+                    [(CharStore.SongId,200L)],gold:200000)!;
+                var paid=JsonNode.Parse(row.StateJson)!.AsObject();
+                paid["dungeon_reward_receipts"]![CharStore.RaidCardKey(entries[i])]=true;
+                people[i].Selected=Save(row,paid.ToJsonString());
+            }
+            var first=people[0];
+            var root=JsonNode.Parse(first.Selected!.StateJson)!.AsObject();
+            root["raid_trophy_week"]=CharStore.DungeonCountsWeek(DateTimeOffset.UtcNow);
+            root["raid_trophies"]=new JsonObject {["test"]=10316265u};
+            first.Selected=Save(first.Selected,root.ToJsonString());
+            ((Task)typeof(GameServer).GetMethod("SendTrophiesAsync",Flags)!.Invoke(game,[first,true])!).GetAwaiter().GetResult();
+            check(Has(Read(first),1787),"weekly trophy view");
+            byte[] request=[0,0,..BitConverter.GetBytes(10316265u)];
+            var bought=Of(Send(people,first,1737,request),first);
+            check(Reply(bought,1737,1)&&Has(bought,1787)&&TicketCount(first.Selected,10312874)==60 &&
+                store.AdventureMaterials(first.Account!).Undying==100,"trophy purchase debits songs and grants material");
+            check(Reply(Of(Send(people,first,1737,request),first),1737,0)&&store.AdventureMaterials(first.Account!).Undying==100,
+                "consumed trophy denied");
+            var rows=Snapshot(people);
+            long[] ticks=entries.Select(t=>t.UtcTicks).ToArray();
+            var lot=AssaultAuction.Roll(0,CharStore.PreyWeek(DateTimeOffset.UtcNow)).First();
+            lot=lot with {Cost=100000};
+            var saved=store.SettleRaidLot(rows,ticks,0,1,lot,100000)!;
+            check(saved!=null && CharStore.GetGold(saved[0])==CharStore.GetGold(rows[0])+45000 &&
+                CharStore.GetGold(saved[1])==CharStore.GetGold(rows[1])-55000 &&
+                TicketCount(saved[1],lot.Item)==TicketCount(rows[1],lot.Item)+1,"auction split and winner delivery");
+            check(store.SettleRaidLot(saved!,ticks,0,1,lot,100000)==null &&
+                saved!.All(p=>Reload().FindCharacter(p.Id)==p),"auction receipt durable, duplicate denied");
+        }
+        finally{Cleanup(people);}
+    }
+
     private void Observe(bool complete)
     {
         File.WriteAllText(Path.Combine(root,"raid-wire-observations.json"),
@@ -349,6 +471,9 @@ internal sealed class RaidMySqlSuite
         RejectedStart(modes[3],true,99,"Sirocco below native minimum level");
         MissingMemberTicket(modes[3]);
         foreach(var mode in modes)Positive(mode);
+        DualTicket(modes[3]);
+        foreach(bool prey in new[]{true,false})foreach(bool guide in new[]{false,true})Classic(modes[3],prey,guide);
+        Trading(modes[3]);
         Observe(true);
     }
 }

@@ -13,13 +13,25 @@ public sealed partial class CosmoFiendWarRun
 
     // fiendwar.etc 规定黑白两侧同时进入领主房才启动四颗行星。
     // 单人分两次承担，黑侧水晶和火，白侧冰和风。每侧有自己的 600 秒和实际领主。
-    internal sealed class PlanetBattle(uint dungeon,DateTimeOffset entry)
+    internal sealed class PlanetBattle(uint dungeon,DateTimeOffset entry,uint hp=100)
     {
         internal readonly uint Dungeon=dungeon;
         internal readonly DateTimeOffset Entry=entry;
         internal bool Black => Dungeon==291100364;
         internal uint Mode { get; private set; }=dungeon==291100364 ? 5u : 7u;
-        internal uint Hp { get; private set; }=100;
+        internal uint Hp { get; private set; }=hp;
+        private byte[]? pending;
+        internal void HoldDeath(byte[] body)
+        {
+            if(Mode==9 && Hp>0 && body.Length is >=4 and <=64) pending??=body.ToArray();
+        }
+        internal byte[]? TakeDeath()
+        {
+            if(Hp!=0)return null;
+            var body=pending;
+            pending=null;
+            return body;
+        }
         internal uint Mask => Mode switch {5=>1100,6=>100,7=>11,8=>1,_=>0};
 
         // 0183B3C4：5..8 依次对应四种召唤动作，9 是本体虚弱。
@@ -32,18 +44,29 @@ public sealed partial class CosmoFiendWarRun
             }
             if (kind!=2 || Mode!=9 || value>100 || Hp==0) return false;
             Hp=value;
-            if (Hp!=0) Mode=Black?5u:7u;
+            if (Hp!=0) { pending=null; Mode=Black?5u:7u; }
             return true;
         }
     }
 
     internal PlanetBattle? PlanetVisit { get; private set; }
+    private uint blackHp=100,whiteHp=100;
     internal void BeginPlanetVisit(uint dungeon,DateTimeOffset entry)
     {
         if (PlanetVisit?.Dungeon!=dungeon || PlanetVisit.Entry!=entry)
-            PlanetVisit=new PlanetBattle(dungeon,entry);
+        {
+            EndPlanetVisit();
+            PlanetVisit=new PlanetBattle(dungeon,entry,dungeon==291100364?blackHp:whiteHp);
+        }
     }
-    internal void EndPlanetVisit() => PlanetVisit=null;
+    internal void EndPlanetVisit()
+    {
+        if(PlanetVisit is {Hp:>0} previous)
+        {
+            if(previous.Black)blackHp=previous.Hp; else whiteHp=previous.Hp;
+        }
+        PlanetVisit=null;
+    }
 }
 
 public sealed partial class GameServer
@@ -79,7 +102,7 @@ public sealed partial class GameServer
         await SendPlanetsAsync(s,run);
     }
 
-    private async Task<bool> SoloPlanetReportAsync(GameSession s,byte[] body)
+    private async Task<bool> SoloPlanetReportAsync(GameSession s,string remote,byte[] body)
     {
         if (s.CosmoFiend is not {SoloPlanets:true} run) return false;
         if (!SoloScriptRoom(s,run.Admission) || s.PlayerDead || body.Length!=8 ||
@@ -88,7 +111,14 @@ public sealed partial class GameServer
             !run.Inside(s.DungeonId,(uint)s.Selected!.Id,DateTimeOffset.UtcNow)) return true;
         uint kind=BitConverter.ToUInt32(body,0), value=BitConverter.ToUInt32(body,4);
         // 017F4647 的 0 来自 C72 撤退，不得当作星球死亡或领主击杀。
-        if (kind!=0 && visit.Report(kind,value)) await SendPlanetsAsync(s,run);
+        if (kind!=0 && visit.Report(kind,value))
+        {
+            await SendPlanetsAsync(s,run);
+            // C39 may precede the HP report. Replay it through the ordinary kill validator once.
+            if (s.CosmoFiend==run && run.PlanetVisit==visit && visit.Entry==s.DungeonEnteredAt &&
+                visit.Dungeon==s.DungeonId && s.Stream!=null && !s.PlayerDead && visit.TakeDeath() is {} death)
+                await DispatchCoreAsync(s.Stream,s,remote,39,death);
+        }
         return true;
     }
 
@@ -105,6 +135,9 @@ public sealed partial class GameServer
         };
         if (!wait) return false;
         uint actor=BitConverter.ToUInt32(body,0);
-        return Packets.BaseRoomMonsters(s.MapId).Any(m=>m.Item1==actor && m.Item4==3);
+        if (!Packets.BaseRoomMonsters(s.MapId).Any(m=>m.Item1==actor && m.Item4==3))return false;
+        if(s.SpecialRunKind==12 && !s.PlayerDead && s.CosmoFiend?.PlanetVisit is {} current &&
+           current.Entry==s.DungeonEnteredAt && current.Dungeon==s.DungeonId) current.HoldDeath(body);
+        return true;
     }
 }

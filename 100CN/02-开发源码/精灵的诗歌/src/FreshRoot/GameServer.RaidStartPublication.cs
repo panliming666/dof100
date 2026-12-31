@@ -14,31 +14,34 @@ public sealed partial class GameServer
     private async Task PublishUnpaidRaidStartAsync(GameSession leader,GameSession[] members,
         RaidAdmission admission,ushort ackOp,Func<GameSession,Task> publish)
     {
-        await SpecialConnectionStepAsync(leader,()=>SendAsync(leader.Stream!,leader,1,ackOp,Packets.Ack(),"raid-start-confirm"));
-        // Solo Sirocco and Ozma: publish Fighting before prepare/countdown.
-        // Their dungeon selector is constructed from the raid object/state.
-        bool deferTimer=ackOp==658 && members.Length==1 && leader.Anton!=null &&
-            (leader.Sirocco!=null || leader.Ozma!=null);
-        if(!deferTimer)
-            foreach(var member in members)await SpecialConnectionStepAsync(member,()=>publish(member));
-        if(ackOp==658 && leader.Anton is {} raid)
+        var raid=ackOp==658 ? leader.Anton : null;
+        await SpecialConnectionStepAsync(leader,()=>SendAsync(leader.Stream!,leader,1,ackOp,
+            raid?.Options==null ? Packets.Ack() : ModernStartAck(),"raid-start-confirm"));
+        if(raid!=null)
         {
+            if(raid.Options!=null)foreach(var p in members) await SpecialConnectionStepAsync(p,async ()=>
+            {
+                await SendToSessionAsync(p,0,581,[],"raid-prepare581");
+                if (raid.Options!=null) await PublishRaidStateAsync(p,1,255);
+            });
+            foreach(var player in members)_resumeSeats.Remove(player.Selected!.Id);
             raid.State=AntonState.Fighting;
             raid.Phase=RaidPhase(leader);
-            foreach(var member in members)await SpecialConnectionStepAsync(member,async ()=>
-            {
-                await SendToSessionAsync(member,0,578,AntonPackets.Modify(raid,leader.Selected!,2),"raid-start-object578");
-                await SendToSessionAsync(member,0,574,AntonPackets.State(raid),"raid-start-state574");
-            });
         }
-        if(deferTimer && CurrentPlayer(leader) && leader.Stream!=null)
-            await SpecialConnectionStepAsync(leader,async ()=>
+        foreach(var p in members) await SpecialConnectionStepAsync(p,async ()=>
+        {
+            if (raid!=null)
             {
-                await publish(leader);
-                var now=DateTimeOffset.UtcNow;
-                uint seconds=leader.Sirocco?.Remaining(now) ?? leader.Ozma?.Remaining(now) ?? 0;
-                await SendToSessionAsync(leader,0,584,AntonPackets.Remaining(0,checked((int)seconds)),"solo-raid-remain584");
-            });
+                await SendToSessionAsync(p,0,578,AntonPackets.Modify(raid,leader.Selected!,2),"raid-start-object578");
+                if(raid.Options==null)
+                {
+                    await SendToSessionAsync(p,0,574,AntonPackets.State(raid),"raid-start-state574");
+                    await SendToSessionAsync(p,0,581,[],"raid-prepare581");
+                }
+            }
+            await publish(p);
+            if(raid!=null) await PublishRaidBoardAsync(p,true);
+        });
         if(members.All(p=>CurrentPlayer(p)&&p.Stream!=null))return;
         if(admission.Paid!=0)throw new InvalidOperationException("Cannot cancel a paid raid as an unpublished start.");
 

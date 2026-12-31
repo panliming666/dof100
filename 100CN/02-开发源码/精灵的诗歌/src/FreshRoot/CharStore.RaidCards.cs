@@ -271,6 +271,7 @@ public sealed partial class CharStore
             }
             if (draw.Length==0) return null;
             var cards=(root[RaidQueue]??=new JsonObject()).AsObject();
+            if (final) CreditRaidTrophy(s,root,now);
             if (final) PlanFestivalRaid(s,row,root,now,missionWeek,ref booked);
             cards[key]=JsonSerializer.SerializeToNode(new SavedRaidCard(dungeon,gold,
                 draw.Select(p=>new[]{p.Item,p.Count}).ToArray(),songs,

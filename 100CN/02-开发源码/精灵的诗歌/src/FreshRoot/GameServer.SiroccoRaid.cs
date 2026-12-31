@@ -49,9 +49,9 @@ public sealed partial class GameServer
             RaidTitleProgress.BeginSirocco(run,s,party,_parties);
             _log.Write($"DIAG sirocco-start-accepted party={s.PartyId} raid={run.Id} members={party.Length} phase=1 expires={run.ExpiresAt:o}");
             await PublishUnpaidRaidStartAsync(s,party,admission,ackOp,async p=>{
-                long left = RaidAdmission.CountTickets(p.Selected,true);
+                long left = RaidAdmission.CountTickets(p.Selected,true,p.Anton?.Options?.Ticket??0);
                 await SendAsync(p.Stream, p, 0, 585, SiroccoRun.CostPacket((ushort)p.Selected.Id, true, left), "sirocco-start-cost599");
-                await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "sirocco-start-prepare595");
+                if (ackOp!=658) await SendAsync(p.Stream,p,0,581, Array.Empty<byte>(), "sirocco-start-prepare595");
                 await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "sirocco-start-timer597");
                 await SendDungeonCountsAsync(p.Stream, p);
             });

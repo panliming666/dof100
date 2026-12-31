@@ -33,6 +33,13 @@ public sealed partial class GameServer
         return body.ToArray();
     }
 
+    private static byte[] PhaseStates(GameSession s,params (uint Dungeon,byte State)[] values)
+    {
+        var board=RaidStates(values);
+        board[0]=RaidPhase(s);
+        return board;
+    }
+
     private static byte[] RaidStates(params (uint Dungeon,byte State)[] values)
     {
         var body=new List<byte>(6+5*values.Length){0,checked((byte)values.Length)};
@@ -57,7 +64,7 @@ public sealed partial class GameServer
     // 现代团没有找到同号成功回调，经 N570 更新。只接当前地图脚本可写的字段。
     private async Task ReceiveSoloRaidSymbolAsync(GameSession s,byte[] body)
     {
-        if (body.Length!=9 || body[8]!=0 || ActiveAdmission(s) is not {} pass ||
+        if ((body.Length!=9 && !(s.SpecialRunKind==10 && body.Length is 12 or 16)) || body.AsSpan(8).IndexOfAnyExcept((byte)0)>=0 || ActiveAdmission(s) is not {} pass ||
             !SoloScriptRoom(s,pass) || s.PlayerDead)
             throw new InvalidDataException("Inactive raid script or invalid assignment");
         uint key=BitConverter.ToUInt32(body,0), value=BitConverter.ToUInt32(body,4);

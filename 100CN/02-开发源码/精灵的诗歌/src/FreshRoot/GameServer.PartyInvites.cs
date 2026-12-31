@@ -158,7 +158,7 @@ public sealed partial class GameServer
     }
     private async Task ClearPartyOnDisconnectAsync(GameSession s)
     {
-        await _partyGate.WaitAsync();try{SaveWeeklyRetry(s);foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())_invitations.Remove(key);uint previous=s.PartyId;var left=_parties.Leave(previous,s.Account??"");s.PartyId=0;await RefreshSpecialConnectionsAsync(previous);foreach(var m in left)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-disconnect9");}finally{_partyGate.Release();}
+        await _partyGate.WaitAsync();try{ParkRaid(s);SaveWeeklyRetry(s);foreach(var key in _invitations.Where(x=>x.Value.From==s||x.Value.To==s).Select(x=>x.Key).ToArray())_invitations.Remove(key);uint previous=s.PartyId;var left=_parties.Leave(previous,s.Account??"");s.PartyId=0;await RefreshSpecialConnectionsAsync(previous);foreach(var m in left)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-disconnect9");}finally{_partyGate.Release();}
     }
     private byte[] NativePartyRemoval(GameSession s,uint partyId)
     {var channel=ChannelOp1For(s);var b=new List<byte>();Wire.PutU16(b,1);Wire.PutU16(b,9999);Wire.PutU16(b,(ushort)partyId);b.Add(channel[7]);b.Add(channel[9]);b.Add(0);b.Add(3);b.Add(0);return b.ToArray();}
@@ -176,7 +176,7 @@ public sealed partial class GameServer
         // so leaders can recruit up to 4 members, and shrink wire[14] to members.Count
         // in area 2 (歌兰蒂斯 start room) when the actual roster is ready.
         byte clientMax=(kind==11&&s.Town==85&&s.Area==2&&s.SpecialPartyMode==0&&members.Count is >=1 and <=4)?(byte)members.Count:capacity;
-        byte minimum=(byte)(kind is not (0 or 5 or 6 or 7 or 11) && s.SpecialPartyMode is not (2 or 5 or 6)
+        byte minimum=(byte)(s.Anton?.Options?.Single!=1 && kind is not (0 or 5 or 6 or 7 or 11) && s.SpecialPartyMode is not (2 or 5 or 6)
             ? Math.Min(2,(int)capacity) : 1);
         // Same-channel native3068570: detail0/titleStyle1, no title string.
         b.Add(0);b.Add(1);b.Add(minimum);b.Add(clientMax);Wire.PutU32(b,0);b.Add(0);Wire.PutU16(b,0);b.Add(0);b.Add(0);Wire.PutU16(b,0);b.AddRange(new byte[4]);Wire.PutU32(b,0);b.AddRange(new byte[5]);
