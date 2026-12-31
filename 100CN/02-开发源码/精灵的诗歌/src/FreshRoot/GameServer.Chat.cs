@@ -65,13 +65,60 @@ internal static class NativeChat
 
 public sealed partial class GameServer
 {
-    private async Task HandleNativeChatAsync(Stream stream,GameSession sender,byte[] body)
+    private async Task HandleNativeChatAsync(Stream stream,GameSession sender,byte[] body,string remote)
     {
         if(!CurrentPlayer(sender)||sender.Selected is not {} row||sender.Phase is not ("Town" or "Dungeon")||
             NativeChat.Read(body) is not {} request)return;
         long now=Environment.TickCount64;
         if(sender.LastChatTick!=0&&now-sender.LastChatTick<250)return;
         sender.LastChatTick=now;
+        bool enterRaid=request.Text=="raidenter" || request.Text.StartsWith("raidenter ",StringComparison.Ordinal);
+        if (request.Mode is 0 or 2 or 3 && (request.Text=="raidstart" || enterRaid) && IsModernRaidChannel(sender))
+        {
+            if (sender.Phase!="Town" || sender.Anton is not {Options:not null} raid ||
+                raid.CharacterId!=row.Id || (raid.PrivateLobby && (sender.Area!=2 || sender.Town!=(raid.RaidType==6?83u:98u))))
+            {
+                await ActivityFeedbackAsync(stream,sender,"请由攻坚队长在等待区发起攻坚。");
+                return;
+            }
+            if (enterRaid)
+            {
+                // A solo leader may explicitly select an open map. Never pick a
+                // branch for a player or spend a party member's entry by chat.
+                uint[] open=[];
+                await _partyGate.WaitAsync();
+                try
+                {
+                    if (raid.PrivateLobby && raid.State==AntonState.Fighting && sender.PartyId!=0 &&
+                        sender.PartyId==sender.SpecialRunPartyId && ActiveAdmission(sender) is {} pass &&
+                        pass.Members is [var member] && member==(row.Id,sender.Account) &&
+                        _parties.Members(sender.PartyId) is [var sole] && sole==(sender.Account,(uint)row.Id))
+                        open=RaidSelection(sender,pass,DateTimeOffset.UtcNow);
+                }
+                finally { _partyGate.Release(); }
+                if (open.Length==0)
+                {
+                    await ActivityTextAsync(stream,sender,"当前没有可用的单人攻坚地图。");
+                    return;
+                }
+                uint selected;
+                if (request.Text=="raidenter" && open.Length==1) selected=open[0];
+                else if (request.Text.Length<=10 ||
+                    !uint.TryParse(request.Text.AsSpan(10),System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture,out selected) || !open.Contains(selected))
+                {
+                    await ActivityTextAsync(stream,sender,"请输入 raidenter 空格加地图编号。首次入场正常扣票并计次。可选编号："+string.Join("、",open));
+                    return;
+                }
+                var selection=new byte[25];
+                BitConverter.TryWriteBytes(selection.AsSpan(),selected);
+                await DispatchCoreAsync(stream,sender,remote,16,selection);
+                return;
+            }
+            // Same admission checks, timers and first-map payment as the NPC.
+            await HandleAntonOpAsync(stream,sender,658,[]);
+            return;
+        }
         if(await TryLoopChatAsync(stream,sender,request))return;
         byte group=ChannelOp1For(sender)[7];
         if(_store.SpeechStanding(row)>=300) {

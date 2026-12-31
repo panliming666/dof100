@@ -33,7 +33,7 @@ public static class AntonPackets
     }
 
     // One raid member (used by the directory Object and the Modify create body).
-    private static void Member(List<byte> w, CharRow row, uint raidId, bool modern=false)
+    private static void Member(List<byte> w, CharRow row, uint raidId, bool modern=false, int index=0)
     {
         Wire.PutU16(w, (ushort)row.Id);
         if(modern)
@@ -41,9 +41,13 @@ public static class AntonPackets
             w.Add(0);
             PutStr(w,row.Name,31);
             w.Add((byte)row.Job);w.Add((byte)CharStore.GetGrowType(row));
-            w.Add(1);w.Add(0);Wire.PutU32(w,0);
-            w.Add(255);w.Add(0);w.Add((byte)row.Level);
-            Z(w,16);Wire.PutU16(w,ushort.MaxValue);Z(w,34);
+            // Modern N577/N578/C1353 share a 70-byte seat plus the encoded name.
+            // The former level/sentinel bytes overlap clear count and squad state.
+            w.Add((byte)(index / 4 + 1));
+            w.Add((byte)(index % 4));
+            Z(w, 13); // reserved fields and zero clears at recruitment
+            Wire.PutU32(w, index % 4 == 0 ? 1u : 0u);
+            Z(w, 42);
             return;
         }
         w.Add(1);
@@ -102,7 +106,7 @@ public static class AntonPackets
     private static void Members(List<byte> w, AntonRaid raid, IReadOnlyList<CharRow> members)
     {
         w.Add(checked((byte)members.Count));
-        foreach (var member in members) Member(w, member, raid.Id,raid.Options!=null);
+        for (int i=0; i<members.Count; i++) Member(w, members[i], raid.Id, raid.Options!=null, i);
     }
 
     // 38.9.12.0, C1353, 02FF0D20. 0 = 团资料，1 = 名单，2 = 两者。

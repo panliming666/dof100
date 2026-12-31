@@ -166,8 +166,8 @@ public sealed partial class GameServer
         s.Y = leaving ? raid.ReturnY : raid.RaidType == 6 ? 243 : 376;
         s.Dir = leaving ? raid.ReturnDir : (byte)0;
         uint id = (uint)s.Selected.Id;
-        await SendAsync(stream,s,0,23,Packets.UserArea(id,s.Town,s.Area,s.X,s.Y,s.Dir),"raid-area23");
-        await SendAsync(stream,s,0,24,Packets.AreaUsersSelf(s.Town,s.Area,id,s.X,s.Y,s.Dir),"raid-area24");
+        await SendAsync(stream,s,0,23,Packets.UserArea(id,s.Town,s.Area,s.X,s.Y,s.Dir,areaState:1),"raid-area23");
+        await SendAsync(stream,s,0,24,Packets.AreaUsersSelf(s.Town,s.Area,id,s.X,s.Y,s.Dir,areaState:1),"raid-area24");
         await SendRaidCountsAsync(stream,s);
     }
 
@@ -295,9 +295,9 @@ public sealed partial class GameServer
                             throw new InvalidOperationException("Single raid requires an individual roster");
                         if (string.IsNullOrWhiteSpace(title)) title = DefaultRaidTitle(s);
                         var channel = ChannelOp1For(s);
-                        bool singleLobby = options?.Single == 1 && raidType is 6 or 7;
-                        // Private raid keys encode N1 field 7 as group and field 8 as channel.
-                        uint prefix = singleLobby ? ((uint)channel[7] << 24) | ((uint)channel[9] << 16)
+                        bool modernLobby = options != null;
+                        // Modern raid keys encode N1 field 7 as group and field 8 as channel.
+                        uint prefix = modernLobby ? ((uint)channel[7] << 24) | ((uint)channel[9] << 16)
                             : ((uint)channel[9] << 24) | ((uint)channel[7] << 16);
                         var raid = s.Anton ?? new AntonRaid
                         {
@@ -322,6 +322,7 @@ public sealed partial class GameServer
                             await SendAsync(stream,s,0,578,AntonPackets.Modify(raid,s.Selected,0),"raid-private578");
                             await SendAsync(stream,s,1,656,Packets.Ack(ack.ToArray()),"raid-private656");
                             await SendPrivateRaidAreaAsync(stream,s,raid,leaving:false);
+                            await ActivityTextAsync(stream,s,"若NPC未显示开始攻坚，团长可在普通聊天输入 raidstart。仅有一张开放地图时，输入 raidenter 进图，首次入场正常扣票并计次。");
                             break;
                         }
                         // ACK656 opens the raid UI immediately. Populate its directory and roster first.

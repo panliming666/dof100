@@ -113,6 +113,20 @@ public sealed partial class GameServer
         if(await HandleOculusCreateAsync(stream,s,body))return;
         // Native preset ordinary party; never reinterpret an untrusted U32 as a join permission.
         await _partyGate.WaitAsync();try{
+        // The native client creates "Party : 1" after the raid has assigned its solo party.
+        // Confirm that exact roster without allocating a second party or changing the admission.
+        if (body.Length==28 && body is [0,0,9,0,0,0,..,4,255,255,255,255,5,0,0,0,0,0,0,7] &&
+            body.AsSpan(6,9).SequenceEqual("Party : 1"u8) &&
+            CurrentPlayer(s) && s.Phase=="Town" && IsModernRaidChannel(s) &&
+            s.Anton is {PrivateLobby:true,State:AntonState.Fighting} raid && raid.CharacterId==s.Selected.Id &&
+            s.PartyId!=0 && s.PartyId==s.SpecialRunPartyId && ActiveAdmission(s) is {} pass &&
+            pass.Members.Contains((s.Selected.Id,s.Account)) &&
+            _parties.Members(s.PartyId) is [var sole] && sole==(s.Account,(uint)s.Selected.Id))
+        {
+            await SendAsync(stream,s,1,12,[1],"raid-party-ready12");
+            await SendAsync(stream,s,0,9,NativePartyInfo(s),"raid-party-roster9");
+            return;
+        }
         bool valid=CurrentPlayer(s)&&s.Phase=="Town"&&s.PartyId==0&&body.Length==15&&body[0]<=1&&body[1]==1&&body[2]==4;
         if(valid)for(int i=3;i<14;i++)if(body[i]!=0)valid=false;
         if(!valid||body[14]>7){await SendAsync(stream,s,1,12,Packets.Fail(20),"party-create-rejected");return;}

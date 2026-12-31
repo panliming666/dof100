@@ -179,7 +179,8 @@ internal sealed class RaidMySqlSuite
         var create=Send(people,leader,656,[(byte)(mode.Sirocco?6:7),1,0,0,0,49,single,hard,mode.Squad?(byte)3:(byte)0,7]);
         if(single==1)
         {
-            check(Order(Of(create,leader)).SequenceEqual(new[]{"0/578","1/656","0/23","0/24","0/1434"}) &&
+            check(Order(Of(create,leader)).SequenceEqual(new[]{"0/578","1/656","0/23","0/24","0/1434","0/488"}) &&
+                Of(create,leader).Single(f=>f.Op==23).Body[^1]==1 && Of(create,leader).Single(f=>f.Op==24).Body[^2]==1 &&
                 leader.Area==2 && leader.X==560 && leader.Y==(mode.Sirocco?243:376) &&
                 (leader.Anton!.Id>>16)==(mode.Sirocco?0x7102u:0x6d02u),
                 mode.Name+" private lobby has native create order, group, channel and area");
@@ -197,6 +198,21 @@ internal sealed class RaidMySqlSuite
             }
         }
         var header=Of(create,leader).First(f=>f.Op==578).Body;
+        int SeatEnd(int start,int index)
+        {
+            int nameBytes=BitConverter.ToInt32(header,start+3);
+            int squad=start+9+nameBytes;
+            check(header[squad]==index/4+1 && header[squad+1]==index%4 &&
+                header.AsSpan(squad+2,13).IndexOfAnyExcept((byte)0)<0 &&
+                BitConverter.ToUInt32(header,squad+15)==(index%4==0?1u:0u) &&
+                header.AsSpan(squad+19,42).IndexOfAnyExcept((byte)0)<0,
+                mode.Name+" valid recruited seat "+index+" without legacy sentinels");
+            return start+70+nameBytes;
+        }
+        int cursor=SeatEnd(36,0);
+        check(header[cursor++]==people.Length,mode.Name+" creation roster count");
+        for(int i=0;i<people.Length;i++) cursor=SeatEnd(cursor,i);
+        check(cursor==header.Length,mode.Name+" exact creation roster boundary");
         check(header[19]==255 && header[24]==single && header[25]==hard && header[26]==(mode.Squad?3:0) && header[30]==7,
             mode.Name+" native roster retains mode and filter");
         check(Reply(Of(create,leader),656,1) && leader.Anton is {State:AntonState.Recruiting} &&
@@ -264,6 +280,21 @@ internal sealed class RaidMySqlSuite
             var before=Snapshot(people);var day=DateTimeOffset.UtcNow;
             Recruit(mode,people);
             var start=Start(mode,people);
+            if(leader.Anton!.PrivateLobby)
+            {
+                var partyId=leader.PartyId;
+                var autoParty=Convert.FromHexString("0000090000005061727479203A203104FFFFFFFF0500000000000007");
+                for(int i=0;i<2;i++)
+                {
+                    var reply=Of(Send(people,leader,12,autoParty),leader);
+                    check(Reply(reply,12,1) && Has(reply,9) && partyId!=0 && leader.PartyId==partyId &&
+                        hub.Members(partyId).Count==1 && Pass(leader)!.Paid==0 && Unchanged(people,before),
+                        mode.Name+" C12 reuses solo party without charging");
+                }
+                autoParty[15]=3;
+                check(Reply(Of(Send(people,leader,12,autoParty),leader),12,0) && leader.PartyId==partyId,
+                    mode.Name+" rejects different auto-party settings");
+            }
             var replayStart=Send(people,leader,658,[]);
             check(Reply(Of(replayStart,leader),658,0) && Pass(leader)!.Paid==0 && Unchanged(people,before),
                 mode.Name+" replay C658 cannot restart or consume an unpaid run");
@@ -537,6 +568,61 @@ internal sealed class RaidMySqlSuite
             }
             finally {Cleanup(players);}
         }
+        byte[] chat=[0,0,0,0,0,0,0,9,0,0,0,.."raidstart"u8];
+        foreach(var mode in new[]{modes[1],modes[5],modes[3]})
+        {
+            var people=Party(mode);
+            try
+            {
+                var before=Snapshot(people);
+                Recruit(mode,people);
+                if(people.Length>1)
+                {
+                    var other=Of(Send(people,people[1],17,chat),people[1]);
+                    check(NoSuccess(other,658) && people.All(p=>Pass(p)==null),mode.Name+" only leader starts by chat");
+                }
+                var started=Of(Send(people,people[0],17,chat),people[0]);
+                check(Reply(started,658,1) && Has(started,583) && Pass(people[0])!.Paid==0 &&
+                    Unchanged(people,before),mode.Name+" leader command follows normal unpaid start");
+                var owner=people[0];
+                owner.LastChatTick=0;
+                byte[] enter=[0,0,0,0,0,0,0,9,0,0,0,.."raidenter"u8];
+                var joined=Of(Send(people,owner,17,enter),owner);
+                if(people.Length>1)
+                    check(NoSuccess(joined,16) && Unchanged(people,before) && Pass(owner)!.Paid==0,
+                        mode.Name+" cannot spend party entries by chat");
+                else
+                {
+                    if (!mode.Sirocco)
+                    {
+                        check(NoSuccess(joined,16) && Has(joined,488) && Unchanged(people,before) &&
+                            Pass(owner)!.Paid==0,mode.Name+" ambiguous choice only lists maps");
+                        owner.LastChatTick=0;
+                        byte[] wrong=[0,0,0,0,0,0,0,19,0,0,0,.."raidenter 100000592"u8];
+                        check(NoSuccess(Of(Send(people,owner,17,wrong),owner),16) && Unchanged(people,before),
+                            mode.Name+" wrong branch rejected by chat");
+                        owner.LastChatTick=0;
+                        enter=[0,0,0,0,0,0,0,19,0,0,0,.."raidenter 400001551"u8];
+                        joined=Of(Send(people,owner,17,enter),owner);
+                    }
+                    check(Reply(joined,16,1) && Has(joined,29) && owner.DungeonId==mode.First &&
+                        Pass(owner)!.Paid==mode.Ticket,mode.Name+" explicit solo entry uses legal first map and ticket");
+                    var paid=Snapshot(people);
+                    owner.LastChatTick=0;
+                    check(NoSuccess(Of(Send(people,owner,17,enter),owner),16) && Unchanged(people,paid),
+                        mode.Name+" repeated command never double charges");
+                }
+            }
+            finally {Cleanup(people);}
+        }
+        var noTicket=Role(modes[5],ticket:false);
+        try
+        {
+            Recruit(modes[5],[noTicket]);
+            var denied=Of(Send([noTicket],noTicket,17,chat),noTicket);
+            check(Reply(denied,658,0) && Pass(noTicket)==null && !Has(denied,583),"chat start still requires ticket");
+        }
+        finally {Cleanup([noTicket]);}
         RejectedStart(modes[0],false,100,"Ozma missing ticket");
         RejectedStart(modes[3],true,99,"Sirocco below native minimum level");
         MissingMemberTicket(modes[3]);

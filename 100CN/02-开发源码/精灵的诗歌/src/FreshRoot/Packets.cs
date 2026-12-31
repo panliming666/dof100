@@ -11843,7 +11843,7 @@ public static partial class Packets
 		return array;
 	}
 
-	public static byte[] UserArea(uint charId, uint town, uint area, int x, int y, byte dir = 5)
+	public static byte[] UserArea(uint charId, uint town, uint area, int x, int y, byte dir = 5, byte areaState = 0)
 	{
 		List<byte> list = new List<byte>();
 		Wire.PutU16(list, (ushort)charId);
@@ -11852,11 +11852,11 @@ public static partial class Packets
 		Wire.PutU16(list, (ushort)x);
 		Wire.PutU16(list, (ushort)y);
 		PutU8(list, dir);
-		PutU8(list, 0);
+		PutU8(list, areaState);
 		return list.ToArray();
 	}
 
-	public static byte[] AreaUsersSelf(uint town, uint area, uint charId, int x, int y, byte dir = 5)
+	public static byte[] AreaUsersSelf(uint town, uint area, uint charId, int x, int y, byte dir = 5, byte areaState = 0)
 	{
 		List<byte> list = new List<byte>();
 		Wire.PutU32(list, town);
@@ -11866,7 +11866,7 @@ public static partial class Packets
 		Wire.PutU16(list, (ushort)x);
 		Wire.PutU16(list, (ushort)y);
 		PutU8(list, dir);
-		PutU8(list, 0);
+		PutU8(list, areaState);
 		PutU8(list, 1);
 		return list.ToArray();
 	}

@@ -2687,7 +2687,7 @@ public sealed partial class GameServer
             await ManualTrialHandInAsync(stream,s);
             break;
         case 17:
-            await HandleNativeChatAsync(stream,s,body);
+            await HandleNativeChatAsync(stream,s,body,remote);
             break;
         case 290: case 291:
             await ChangeRoleFriendAsync(stream,s,op,body);
